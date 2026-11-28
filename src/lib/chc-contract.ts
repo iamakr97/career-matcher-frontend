@@ -12,6 +12,17 @@ const optional = (value: unknown, check: (item: unknown) => boolean): boolean =>
 const oneOf = (value: unknown, choices: string[]): boolean => typeof value === 'string' && choices.includes(value)
 const events = ['acknowledgement', 'presentation', 'practice', 'study', 'hide', 'retention', 'cue', 'interference', 'playback', 'response', 'interruption', 'technical_failure']
 const kinds = ['option', 'ordered', 'filtered_ordered', 'unit_stream', 'cell', 'cell_set']
+const positionalDomain = (tokens: string[], rows?: number, columns?: number): boolean => {
+  if (!tokens.length || tokens.length > 256 || tokens.some((token) => !/^r[1-9]\d*c[1-9]\d*$/.test(token))) return false
+  const inferredRows = rows ?? Math.max(...tokens.map((token) => Number(/^r(\d+)c/.exec(token)?.[1])))
+  const inferredColumns = columns ?? Math.max(...tokens.map((token) => Number(/c(\d+)$/.exec(token)?.[1])))
+  return integer(inferredRows, 1) && integer(inferredColumns, 1) && inferredRows * inferredColumns === tokens.length && tokens.every((token, index) => token === `r${Math.floor(index / inferredColumns) + 1}c${index % inferredColumns + 1}`)
+}
+const responseDomain = (items: unknown, positional: boolean, rows?: number, columns?: number): boolean => {
+  if (!Array.isArray(items) || items.length > 256 || !items.every((item: unknown): item is string => typeof item === 'string' && item.trim().length > 0)) return false
+  const tokens: string[] = items
+  return new Set(tokens).size === tokens.length && (!positional || positionalDomain(tokens, rows, columns))
+}
 
 const optionGroup = (value: unknown, media: (value: unknown) => boolean): boolean => {
   if (!record(value) || !id(value.groupId) || !optional(value.prompt, text) || !list(value.choices, (choice) => record(choice) && id(choice.optionId) && optional(choice.text, text) && optional(choice.value, text) && optional(choice.values, (items) => list(items, text)) && optional(choice.pair, (items) => list(items, text)) && optional(choice.media, media))) return false
@@ -25,7 +36,7 @@ export const validChcStep = (value: unknown, media: (value: unknown) => boolean)
   if (!record(timing) || !['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => timing[key] === null || duration(timing[key])) || !(timing.playbackLimit === null || integer(timing.playbackLimit, 1)) || typeof timing.allowReplay !== 'boolean' || typeof timing.studyVisibleDuringResponse !== 'boolean') return false
   const s = value.stimulus
   if (s !== undefined && (!record(s) || !['text', 'cue', 'current', 'sample', 'candidate', 'studyText'].every((key) => optional(s[key], text)) || !optional(s.currentEvent, (event) => record(event) && text(event.channel) && text(event.token)) || !['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].every((key) => optional(s[key], (items) => list(items, text))) || !optional(s.numberTokens, (items) => list(items, (item) => typeof item === 'number' && Number.isFinite(item))) || !optional(s.gridRows, (item) => integer(item, 1)) || !optional(s.gridColumns, (item) => integer(item, 1)) || (s.gridRows !== undefined && s.gridColumns !== undefined && (Number(s.gridRows) * Number(s.gridColumns) > 256 || (Array.isArray(s.cells) && s.cells.length > Number(s.gridRows) * Number(s.gridColumns)))) || !optional(s.studyPairs, (items) => list(items, (pair) => record(pair) && id(pair.cue) && optional(pair.target, text) && optional(pair.targetSequence, (tokens) => list(tokens, text)) && optional(pair.context, text))) || !optional(s.studyFacts, (items) => list(items, (fact) => record(fact) && ['text', 'signal', 'object', 'destination', 'event', 'location'].every((key) => optional(fact[key], text)))) || !optional(s.optionGroup, (group) => optionGroup(group, media)) || !optional(s.media, media))) return false
-  return optional(value.responseTokens, (items) => list(items, text)) && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
+  return optional(value.responseTokens, (items) => responseDomain(items, value.questionType === 'ordered_position_sequence' && value.responseKind === 'ordered', record(s) && typeof s.gridRows === 'number' ? s.gridRows : undefined, record(s) && typeof s.gridColumns === 'number' ? s.gridColumns : undefined)) && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
 }
 
 export const validChcTaskResponse = (value: unknown): value is ChcTaskResponse => {
@@ -72,16 +83,13 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
     if (response.kind === 'option') return !!group?.choices.some((choice) => choice.optionId === response.optionId)
     if (response.kind === 'ordered' || response.kind === 'filtered_ordered') {
       if (!Array.isArray(response.tokens) || !step.responseTokens) return false
-      const remaining = [...step.responseTokens]
+      const domain = new Set(step.responseTokens)
       const seen = new Set<string>()
       for (const token of response.tokens) {
         if (token === null && response.kind === 'ordered') continue
         if (typeof token !== 'string') return false
-        if (response.kind === 'filtered_ordered' && seen.has(token)) return false
+        if (!domain.has(token) || (response.kind === 'filtered_ordered' || !step.allowRepeatedTokens) && seen.has(token)) return false
         seen.add(token)
-        const index = remaining.indexOf(token)
-        if (index < 0) return false
-        if (!step.allowRepeatedTokens || response.kind === 'filtered_ordered') remaining.splice(index, 1)
       }
       return true
     }

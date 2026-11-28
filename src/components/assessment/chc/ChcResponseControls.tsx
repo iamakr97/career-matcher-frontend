@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { Check, LoaderCircle } from 'lucide-react'
-import { AssessmentMedia } from '@/components/assessment/AssessmentMedia'
+import { LoaderCircle } from 'lucide-react'
+import { AssessmentMedia, type MediaReadiness } from '@/components/assessment/AssessmentMedia'
 import { ChcShapeToken } from '@/components/assessment/chc/ChcStimulus'
 import { Button } from '@/components/ui/button'
 import { choiceMedia } from '@/lib/assessment-media'
@@ -8,48 +8,63 @@ import type { OperationOutcome } from '@/hooks/useAssessmentSession'
 import type { AssessmentMediaDto, AssessmentOptionGroupDto, AssessmentPerformanceStepDto, ChcCellResponse, ChcCellSetResponse, ChcOptionResponse, ChcOrderedResponse, ChcFilteredOrderedResponse } from '@/types/assessment'
 
 export type ChcInputResponse = ChcOptionResponse | ChcCellResponse | ChcCellSetResponse | ChcOrderedResponse | ChcFilteredOrderedResponse
-interface Props { step: AssessmentPerformanceStepDto; group?: AssessmentOptionGroupDto; media: AssessmentMediaDto[]; busy: boolean; mediaReady: boolean; presentationOnly?: boolean; onAnswer: (response: ChcInputResponse) => Promise<OperationOutcome>; onMediaAvailability: (id: string, ready: boolean) => void }
-
-export const ChcResponseControls = ({ step, group, media, busy, mediaReady, presentationOnly = false, onAnswer, onMediaAvailability }: Props) => {
+interface Props { step: AssessmentPerformanceStepDto; group?: AssessmentOptionGroupDto; media: AssessmentMediaDto[]; busy: boolean; mediaReady: boolean; presentationOnly?: boolean; mediaAttempt?: number; onAnswer: (response: ChcInputResponse) => Promise<OperationOutcome>; onMediaAvailability: (id: string, url: string, readiness: MediaReadiness) => void }
+const optionLabel = (choice: { text?: string; value?: string; values?: string[]; pair?: string[] }) => choice.text?.trim() || choice.value?.trim() || choice.values?.join(' · ').trim() || choice.pair?.join(' · ').trim() || ''
+export const chcPositionGrid = (step: AssessmentPerformanceStepDto): { rows: number; columns: number } | null => {
+  if (step.questionType !== 'ordered_position_sequence' || step.responseKind !== 'ordered') return null
+  const tokens = step.responseTokens ?? []
+  const matches = tokens.map((token) => /^r([1-9]\d*)c([1-9]\d*)$/.exec(token))
+  if (!tokens.length || tokens.length > 256 || matches.some((match) => !match)) return null
+  const rows = step.stimulus?.gridRows ?? Math.max(...matches.map((match) => Number(match?.[1])))
+  const columns = step.stimulus?.gridColumns ?? Math.max(...matches.map((match) => Number(match?.[2])))
+  if (!Number.isSafeInteger(rows) || !Number.isSafeInteger(columns) || rows < 1 || columns < 1 || rows * columns !== tokens.length) return null
+  return tokens.every((token, index) => token === `r${Math.floor(index / columns) + 1}c${index % columns + 1}`) ? { rows, columns } : null
+}
+export const chcResponseAvailable = (step: AssessmentPerformanceStepDto, group: AssessmentOptionGroupDto | undefined, presentationOnly = false): boolean => {
+  const kind = presentationOnly || step.event === 'practice' ? 'option' : step.responseKind
+  if (kind === 'option') return !!group && group.choices.length >= 2
+  if (kind === 'ordered' || kind === 'filtered_ordered') return !!step.responseTokens?.length && step.responseTokens.length <= 256 && new Set(step.responseTokens).size === step.responseTokens.length && (step.questionType !== 'ordered_position_sequence' || !!chcPositionGrid(step))
+  if (kind === 'cell' || kind === 'cell_set') {
+    const count = step.cellCount ?? 0
+    const labels = step.stimulus?.responseCells?.length === count ? step.stimulus.responseCells : step.stimulus?.cells?.length === count ? step.stimulus.cells : null
+    return Number.isSafeInteger(count) && count > 0 && count <= 256 && !!step.unitId && !!labels && labels.every((item) => item.trim().length > 0)
+  }
+  return false
+}
+export const ChcResponseControls = ({ step, group, media, busy, mediaReady, presentationOnly = false, mediaAttempt = 0, onAnswer, onMediaAvailability }: Props) => {
   const [selected, setSelected] = useState<string | null>(null)
   const [ordered, setOrdered] = useState<(string | null)[]>([])
   const [positions, setPositions] = useState<number[]>([])
   const [saving, setSaving] = useState(false)
-  const [failedMedia, setFailedMedia] = useState<string[]>([])
   const sent = useRef(false)
   const kind = presentationOnly || step.event === 'practice' ? 'option' : step.responseKind
   const tokens = step.responseTokens ?? []
-  const columns = step.stimulus?.gridColumns
   const cellCount = step.cellCount ?? 0
+  const grid = chcPositionGrid(step)
   const choices = group ? choiceMedia({ mode: 'mixed', layout: group.layout ?? 'option_list', media, options: [group] }, group).options : []
-  const imageChoices = choices.some(({ media: assets }) => assets.some((item) => item.role === 'option_image' || item.role === 'option'))
-  const essentialFailed = choices.some(({ choice, media: assets }) => !choice.text && !choice.value && !choice.pair?.length && !choice.values?.length && (assets.length === 0 || assets.some((item) => failedMedia.includes(item.mediaId))))
-  const unavailable = busy || saving || presentationOnly || !mediaReady || essentialFailed
+  const imageChoices = choices.some(({ media: assets }) => assets.some((item) => item.mediaType === 'image' || item.mediaType === 'svg'))
+  const unavailable = busy || saving || presentationOnly || !mediaReady || !chcResponseAvailable(step, group, presentationOnly)
   const answer = async (response: ChcInputResponse) => {
     if (sent.current || unavailable) return
     sent.current = true
     setSaving(true)
-    const outcome = await onAnswer(response)
-    if (outcome !== 'accepted') { sent.current = false; setSaving(false) }
+    try { await onAnswer(response) }
+    finally { sent.current = false; setSaving(false) }
   }
-  if (kind === null || kind === 'unit_stream') return <p role="alert">This step has no issued current response domain.</p>
-  if (kind === 'option' && !group) return <p role="alert">This step has no issued option group.</p>
-  if ((kind === 'ordered' || kind === 'filtered_ordered') && tokens.length === 0) return <p role="alert">This step has no issued response tokens.</p>
-  if ((kind === 'cell' || kind === 'cell_set') && (cellCount < 1 || cellCount > 256)) return <p role="alert">This step has no issued cellCount.</p>
-  return <div className="mt-5" aria-busy={saving || busy}>
-    {kind === 'option' && <div><p className="mb-3 text-sm font-medium">{group?.prompt || (step.event === 'practice' ? 'Practice response' : 'Choose one response')}</p><div className={imageChoices ? 'grid grid-cols-2 gap-2 sm:grid-cols-4' : 'grid gap-2'}>{choices.map(({ choice, media: assets }, index) => {
-      const label = choice.text || choice.value || choice.values?.join(' · ') || choice.pair?.join(' · ') || assets[0]?.altText || `Option ${index + 1}`
+  if (!chcResponseAvailable(step, group, presentationOnly)) return <p role="alert" className="text-sm text-destructive">This activity could not be displayed correctly. Check its current state or continue to the next question.</p>
+  const labels = step.stimulus?.responseCells?.length === cellCount ? step.stimulus.responseCells : step.stimulus?.cells
+  return <div className="mt-5 min-w-0" aria-busy={saving || busy}>
+    {kind === 'option' && <div><p className="mb-3 text-sm font-medium">{group?.prompt || (step.event === 'practice' ? 'Practice response' : 'Choose one response')}</p><div className={imageChoices ? 'grid grid-cols-2 gap-2 sm:gap-3' : 'grid grid-cols-1 gap-2 sm:gap-3'}>{choices.map(({ choice, media: assets }, index) => {
+      const label = optionLabel(choice) || `Option image ${index + 1}`
       const active = selected === choice.optionId
-      return <button key={choice.optionId} type="button" aria-label={label} aria-pressed={active} disabled={unavailable} onClick={() => { setSelected(choice.optionId); void answer({ kind: 'option', optionId: choice.optionId }) }} className={`flex min-w-0 rounded-xl border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 ${imageChoices ? 'flex-col items-center gap-2 text-center' : 'items-center gap-3'} ${active ? 'border-teal-800 bg-teal-50 shadow-[inset_0_0_0_1px_#115e59]' : 'border-slate-200 bg-white'}`}>
-        {assets.length > 0 && <span className="w-full">{assets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}`} media={item} variant="option" alt={choice.text ? '' : label} retryable={false} onAvailability={(id, ready) => { onMediaAvailability(id, ready); setFailedMedia((previous) => ready ? previous.filter((value) => value !== id) : previous.includes(id) ? previous : [...previous, id]) }} />)}</span>}
-        <span className="min-w-0 flex-1 break-words text-sm [overflow-wrap:anywhere]">{label}</span><span aria-hidden="true" className="grid size-5 shrink-0 place-items-center">{active && (saving || busy) ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : active ? <Check className="size-4 text-teal-800" /> : null}</span>
+      return <button key={choice.optionId} type="button" aria-label={label} aria-pressed={active} disabled={unavailable} onClick={() => { if (sent.current || unavailable) return; setSelected(choice.optionId); void answer({ kind: 'option', optionId: choice.optionId }) }} className={`flex min-w-0 rounded-xl border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 ${imageChoices ? 'flex-col items-center gap-2 text-center' : 'items-center gap-3'} ${active ? 'border-teal-800 bg-teal-50 shadow-[inset_0_0_0_1px_#115e59]' : 'border-slate-200 bg-white'}`}>
+        {assets.length > 0 && <span className="flex min-h-24 w-full items-center justify-center sm:min-h-32">{assets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}:${mediaAttempt}`} media={item} variant="chc-option" alt={optionLabel(choice) ? '' : label} retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(item.mediaId, item.url, readiness)} />)}</span>}
+        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{label}</span><span aria-hidden="true" className="grid size-5 shrink-0 place-items-center">{active && (saving || busy) ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : active ? <span className="size-2.5 rounded-full bg-teal-800" /> : null}</span>
       </button>
     })}</div></div>}
-    {(kind === 'ordered' || kind === 'filtered_ordered') && <div><p className="text-sm font-medium">Choose tokens in response order</p><div className="mt-3 flex flex-wrap gap-2">{tokens.map((token, index) => <Button key={index} type="button" variant="outline" aria-label={`Add ${token.replace(/[_-]+/g, ' ')}`} disabled={unavailable || kind === 'filtered_ordered' && ordered.includes(token) || kind === 'ordered' && !step.allowRepeatedTokens && ordered.filter((item) => item === token).length >= tokens.filter((item) => item === token).length} onClick={() => setOrdered((previous) => [...previous, token])}><ChcShapeToken token={token} /></Button>)}</div><ol className="mt-3 flex flex-wrap gap-2" aria-label="Your response order">{ordered.map((token, index) => <li key={index}><Button type="button" variant="secondary" disabled={unavailable} aria-label={`Remove ${token ?? 'omitted position'} at position ${index + 1}`} onClick={() => setOrdered((previous) => previous.filter((_, position) => position !== index))}>{index + 1}. {token === null ? 'Omitted' : <ChcShapeToken token={token} />} ×</Button></li>)}</ol>{kind === 'ordered' && <Button className="mt-2" type="button" variant="outline" disabled={unavailable} onClick={() => setOrdered((previous) => [...previous, null])}>Omit position</Button>}<Button className="mt-2" type="button" variant="ghost" disabled={unavailable || ordered.length === 0} onClick={() => setOrdered([])}>Clear order</Button></div>}
-    {(kind === 'cell' || kind === 'cell_set') && <div><p className="text-sm font-medium">{kind === 'cell' ? 'Choose one cell' : 'Choose cells, then finish'}</p><div className={`mt-3 gap-2 ${columns ? 'grid' : 'flex flex-wrap'}`} style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}>{Array.from({ length: cellCount }, (_, index) => { const position = index + 1; return <button key={position} type="button" disabled={unavailable} aria-label={columns ? `Row ${Math.floor(index / columns) + 1}, column ${index % columns + 1}` : `Position ${position}`} aria-pressed={positions.includes(position)} className={`min-h-12 rounded-lg border p-2 focus-visible:outline-2 focus-visible:outline-teal-800 ${positions.includes(position) ? 'border-teal-800 bg-teal-50' : ''}`} onClick={() => { if (kind === 'cell') { setPositions([position]); void answer({ kind: 'cell', position }) } else setPositions((previous) => previous.includes(position) ? previous.filter((item) => item !== position) : [...previous, position]) }}>{step.stimulus?.responseCells?.[index] ?? step.stimulus?.cells?.[index] ?? position}</button> })}</div></div>}
-    {(kind === 'ordered' || kind === 'filtered_ordered' || kind === 'cell_set') && <Button className="mt-4" type="button" disabled={unavailable || kind !== 'cell_set' && ordered.length === 0} onClick={() => { if (kind === 'ordered') void answer({ kind, tokens: ordered }); else if (kind === 'filtered_ordered') void answer({ kind, tokens: ordered.filter((item): item is string => item !== null) }); else void answer({ kind: 'cell_set', positions }) }}>Finish</Button>}
+    {(kind === 'ordered' || kind === 'filtered_ordered') && <div><p className="text-sm font-medium">Choose tokens in response order</p>{grid ? <div className="mx-auto mt-3 grid w-full max-w-[300px] gap-2" style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0,1fr))` }}>{tokens.map((token, index) => <button key={token} type="button" aria-label={`Add row ${Math.floor(index / grid.columns) + 1}, column ${index % grid.columns + 1}`} disabled={unavailable || ordered.length >= 256 || !step.allowRepeatedTokens && ordered.includes(token)} onClick={() => setOrdered((old) => [...old, token])} className="aspect-square rounded-md border-2 border-slate-300 bg-white focus-visible:outline-2 focus-visible:outline-teal-800" />)}</div> : <div className="mt-3 flex flex-wrap gap-2">{tokens.map((token) => <Button key={token} type="button" variant="outline" aria-label={`Add ${token.replace(/[_-]+/g, ' ')}`} disabled={unavailable || ordered.length >= 256 || (kind === 'filtered_ordered' || !step.allowRepeatedTokens) && ordered.includes(token)} onClick={() => setOrdered((old) => [...old, token])}><ChcShapeToken token={token} /></Button>)}</div>}<ol className="mt-3 flex flex-wrap gap-2" aria-label="Your response order">{ordered.map((token, index) => <li key={index}><Button type="button" variant="secondary" disabled={unavailable} aria-label={`Remove position ${index + 1}`} onClick={() => setOrdered((old) => old.filter((_, position) => position !== index))}>{index + 1}. {token === null ? 'Omitted' : grid ? `Row ${Math.floor((Number(/^r(\d+)c/.exec(token)?.[1]) || 1))}, column ${Number(/c(\d+)$/.exec(token)?.[1]) || 1}` : <ChcShapeToken token={token} />} ×</Button></li>)}</ol>{kind === 'ordered' && <Button className="mt-2" type="button" variant="outline" disabled={unavailable || ordered.length >= 256} onClick={() => setOrdered((old) => [...old, null])}>Omit position</Button>}<Button className="mt-2" type="button" variant="ghost" disabled={unavailable || ordered.length === 0} onClick={() => setOrdered([])}>Clear order</Button>{ordered.length > 0 && <Button className="mt-2" type="button" variant="ghost" disabled={unavailable} onClick={() => setOrdered((old) => old.slice(0, -1))}>Undo last</Button>}</div>}
+    {(kind === 'cell' || kind === 'cell_set') && <div><p className="text-sm font-medium">{kind === 'cell' ? 'Choose one cell' : 'Choose cells, then finish'}</p><div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6" style={step.stimulus?.gridColumns && cellCount % step.stimulus.gridColumns === 0 ? { gridTemplateColumns: `repeat(${step.stimulus.gridColumns}, minmax(0,1fr))` } : undefined}>{labels?.map((label, index) => { const position = index + 1; return <button key={position} type="button" disabled={unavailable} aria-label={`Position ${position}: ${label.replace(/[_-]+/g, ' ')}`} aria-pressed={positions.includes(position)} className={`flex min-h-12 min-w-0 items-center justify-center rounded-lg border p-2 focus-visible:outline-2 focus-visible:outline-teal-800 ${positions.includes(position) ? 'border-teal-800 bg-teal-50' : 'border-slate-200 bg-white'}`} onClick={() => { if (sent.current || unavailable) return; if (kind === 'cell') { setPositions([position]); void answer({ kind: 'cell', position }) } else setPositions((old) => old.includes(position) ? old.filter((item) => item !== position) : [...old, position]) }}><ChcShapeToken token={label} /></button> })}</div></div>}
+    {(kind === 'ordered' || kind === 'filtered_ordered' || kind === 'cell_set') && <Button className="mt-4" type="button" disabled={unavailable || kind === 'ordered' && ordered.length === 0} onClick={() => { if (kind === 'ordered') void answer({ kind, tokens: ordered }); else if (kind === 'filtered_ordered') void answer({ kind, tokens: ordered.filter((item): item is string => item !== null) }); else void answer({ kind: 'cell_set', positions }) }}>{kind === 'filtered_ordered' && ordered.length === 0 ? 'Finish without selecting tokens' : 'Finish'}</Button>}
     <p role="status" aria-live="polite" className="mt-2 min-h-5 text-sm text-teal-900">{saving || busy && selected ? 'Saving your answer…' : ''}</p>
-    {failedMedia.length > 0 && <p role="alert" className="text-sm text-destructive">An option image could not load. Use the recovery action below if this image is needed to answer.</p>}
-    {step.taskMode === 'static_choice' && step.questionType === 'single_select' && <div className="mt-3 border-t border-slate-100 pt-4"><Button type="button" variant="outline" disabled>Previous</Button></div>}
   </div>
 }

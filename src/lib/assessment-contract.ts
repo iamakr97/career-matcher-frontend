@@ -44,6 +44,7 @@ const question = (value: unknown): boolean => {
     if (value.model !== 'chc' || !validChcStep(i.protocol, media)) return false
   } else if (i.kind === 'constructed_activity') {
     if (value.model !== 'pisa_creative_thinking' || (i.requiredOutputs !== 1 && i.requiredOutputs !== 2) || !validPisaEditor(i.editor) || !(i.draft === null || validPisaOutput(i.draft, i.editor))) return false
+    if ('pieceAssets' in i.editor && i.editor.pieceAssets?.some((asset) => !safeMediaUrl(asset.url)) || 'baselineTemplateUrl' in i.editor && i.editor.baselineTemplateUrl !== undefined && !safeMediaUrl(i.editor.baselineTemplateUrl)) return false
   } else return false
   const ids = new Set<string>()
   for (const group of p.options) {

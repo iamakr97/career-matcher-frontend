@@ -52,12 +52,18 @@ const ChcStaticQuestion = ({ question, step, busy, locked, onSubmit, onCheck }: 
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [presentationAttempted, setPresentationAttempted] = useState(false)
+  const [visible, setVisible] = useState(() => !document.hidden)
   const sending = useRef(false)
   const autoPresentationAttempted = useRef(false)
   const mounted = useRef(true)
   const currentStep = useRef(question.currentStep)
   useEffect(() => { currentStep.current = question.currentStep }, [question.currentStep])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    const updateVisibility = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', updateVisibility)
+    return () => document.removeEventListener('visibilitychange', updateVisibility)
+  }, [])
   const invalid = !group || group.choices.length < 2 || !!step.optionGroupId && group.groupId !== step.optionGroupId || step.event === 'presentation' && (step.responseKind !== null || !question.allowedOperations.includes('step')) || step.event === 'response' && (step.responseKind !== 'option' || !question.allowedOperations.includes('submit')) || visuals.conflict || invalidOptionMedia(question, group) || !chcResponseAvailable(step, group, true)
   const send = async (intent: AssessmentOperationIntent): Promise<OperationOutcome> => {
     if (!mounted.current || sending.current || busy || locked || !question.allowedOperations.includes(intent.operation)) return 'not_sent'
@@ -71,7 +77,7 @@ const ChcStaticQuestion = ({ question, step, busy, locked, onSubmit, onCheck }: 
     } finally { sending.current = false; if (mounted.current) setSaving(false) }
   }
   useEffect(() => {
-    if (step.event !== 'presentation' || invalid || autoPresentationAttempted.current || !visuals.mediaReady || busy || locked || saving || document.hidden) return
+    if (step.event !== 'presentation' || invalid || autoPresentationAttempted.current || !visuals.mediaReady || busy || locked || saving || !visible || document.hidden) return
     const issuedStep = question.currentStep
     const frame = window.requestAnimationFrame(() => {
       if (!mounted.current || currentStep.current !== issuedStep || autoPresentationAttempted.current || sending.current || busy || locked || document.hidden) return

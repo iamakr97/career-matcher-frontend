@@ -57,7 +57,12 @@ export const PisaCanvas = ({ label, width, height, objects, pieces, palette, all
   useEffect(() => { readiness.current = onReadiness }, [onReadiness])
   const nodes = useRef(new Map<string, Konva.Group>())
   const [displayWidth, setDisplayWidth] = useState(width)
-  const [images, setImages] = useState<Map<string, HTMLImageElement>>(new Map())
+  const requiredMedia = [...palette.values(), ...(lockedBackground ? [lockedBackground] : [])]
+  const mediaBinding = JSON.stringify(requiredMedia.map((item) => [item.mediaId, item.url, item.mediaType, item.fallback?.url, item.fallback?.mediaType]))
+  const [imageState, setImageState] = useState<{ binding: string; images: Map<string, HTMLImageElement> }>({ binding: mediaBinding, images: new Map() })
+  const images = useMemo(() => imageState.binding === mediaBinding ? imageState.images : new Map<string, HTMLImageElement>(), [imageState, mediaBinding])
+  const resourceList = useRef(requiredMedia)
+  useEffect(() => { resourceList.current = [...palette.values(), ...(lockedBackground ? [lockedBackground] : [])] }, [palette, lockedBackground])
   const [selected, setSelected] = useState<string | null>(initialSelectedId ?? null)
   const active = objects.find((object) => object.instanceId === selected)
   useEffect(() => {
@@ -70,14 +75,14 @@ export const PisaCanvas = ({ label, width, height, objects, pieces, palette, all
   useEffect(() => {
     let alive = true
     const handles: HTMLImageElement[] = []
-    const entries = [...palette.values(), ...(lockedBackground ? [lockedBackground] : [])]
-    setImages(new Map())
+    const entries = resourceList.current
+    queueMicrotask(() => { if (alive) setImageState({ binding: mediaBinding, images: new Map() }) })
     for (const media of entries) {
       if (!safeMediaUrl(media.url)) { failure.current(media.mediaId); continue }
       const load = (url: string, fallback: boolean) => {
         const image = new Image()
         handles.push(image)
-        image.onload = () => { if (alive) setImages((old) => new Map(old).set(media.mediaId, image)) }
+        image.onload = () => { if (alive) setImageState((old) => ({ binding: mediaBinding, images: new Map(old.binding === mediaBinding ? old.images : []).set(media.mediaId, image) })) }
         image.onerror = () => {
           if (!alive) return
           if (!fallback && media.fallback && safeMediaUrl(media.fallback.url)) load(media.fallback.url, true)
@@ -88,11 +93,10 @@ export const PisaCanvas = ({ label, width, height, objects, pieces, palette, all
       load(media.url, false)
     }
     return () => { alive = false; for (const image of handles) { image.onload = null; image.onerror = null } }
-  }, [palette, lockedBackground])
+  }, [mediaBinding])
   useEffect(() => {
-    const required = [...palette.values(), ...(lockedBackground ? [lockedBackground] : [])]
-    readiness.current?.(required.every((media) => images.has(media.mediaId)))
-  }, [images, palette, lockedBackground])
+    readiness.current?.(resourceList.current.every((media) => images.has(media.mediaId)))
+  }, [images, mediaBinding])
   useEffect(() => {
     if (selected && !objects.some((object) => object.instanceId === selected)) setSelected(null)
   }, [objects, selected])
@@ -103,7 +107,12 @@ export const PisaCanvas = ({ label, width, height, objects, pieces, palette, all
   }, [selected, objects, disabled])
   const commit = (id: string, update: (item: PisaPlacedPiece) => PisaPlacedPiece) => {
     if (disabled) return
-    onChange(objects.map((item) => item.instanceId === id ? geometry(update(item), width, height) : item))
+    onChange(objects.map((item) => {
+      if (item.instanceId !== id) return item
+      const next = update(item)
+      if (![next.x, next.y, next.width, next.height, next.rotationDeg].every(Number.isFinite) || next.x < 0 || next.x > 1 || next.y < 0 || next.y > 1 || next.width <= 0 || next.width > 1 || next.height <= 0 || next.height > 1 || next.rotationDeg < 0 || next.rotationDeg >= 360) return item
+      return geometry(next, width, height)
+    }))
   }
   const add = (piece: PisaPiece) => {
     if (disabled || !allowedActions.includes('add')) return

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { AssessmentMedia, type MediaReadiness } from '@/components/assessment/AssessmentMedia'
 import { ChcShapeToken } from '@/components/assessment/chc/ChcStimulus'
@@ -37,6 +37,8 @@ export const ChcResponseControls = ({ step, group, media, busy, mediaReady, pres
   const [positions, setPositions] = useState<number[]>([])
   const [saving, setSaving] = useState(false)
   const sent = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const kind = presentationOnly || step.event === 'practice' ? 'option' : step.responseKind
   const tokens = step.responseTokens ?? []
   const cellCount = step.cellCount ?? 0
@@ -48,8 +50,10 @@ export const ChcResponseControls = ({ step, group, media, busy, mediaReady, pres
     if (sent.current || unavailable) return
     sent.current = true
     setSaving(true)
-    try { await onAnswer(response) }
-    finally { sent.current = false; setSaving(false) }
+    try {
+      const outcome = await onAnswer(response)
+      if (mounted.current && (outcome === 'not_sent' || outcome === 'reconciled')) { setSelected(null); setPositions([]); setOrdered([]) }
+    } finally { sent.current = false; if (mounted.current) setSaving(false) }
   }
   if (!chcResponseAvailable(step, group, presentationOnly)) return <p role="alert" className="text-sm text-destructive">This activity could not be displayed correctly. Check its current state or continue to the next question.</p>
   const labels = step.stimulus?.responseCells?.length === cellCount ? step.stimulus.responseCells : step.stimulus?.cells

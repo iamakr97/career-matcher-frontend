@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { OperationOutcome } from '@/hooks/useAssessmentSession'
@@ -18,6 +18,7 @@ export interface PisaEditorProps<V extends PisaEditor['variant']> {
   locked: boolean
   onOperation: (intent: AssessmentOperationIntent) => Promise<OperationOutcome>
   onCheck: () => void
+  canInterrupt?: boolean
 }
 
 export const humanLabel = (key: string): string => key.replaceAll('_', ' ')
@@ -58,6 +59,8 @@ interface FooterProps {
 }
 export const PisaEditorFooter = ({ output, editor, blocked, busy, locked, onOperation, onCheck }: FooterProps) => {
   const sending = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [action, setAction] = useState<'draft' | 'submit' | null>(null)
   const [notice, setNotice] = useState('')
   const canDraft = output !== null && validPisaOutput(output, editor)
@@ -70,11 +73,14 @@ export const PisaEditorFooter = ({ output, editor, blocked, busy, locked, onOper
     try {
       const response = { kind: 'constructed_activity' as const, output }
       const result = await onOperation(operation === 'draft' ? { operation: 'draft', response } : { operation: 'submit', response })
+      if (!mounted.current) return
       if (result === 'accepted' && operation === 'draft') setNotice('Draft saved')
+      else if (result === 'reconciled') setNotice('Current saved state recovered. Check the activity before continuing.')
       else if (result === 'rejected') setNotice('This response was not accepted. Check the current state and try again.')
+      else if (result === 'not_sent') setNotice('Check current state or load the newer saved draft before continuing.')
     } finally {
       sending.current = false
-      setAction(null)
+      if (mounted.current) setAction(null)
     }
   }
   return <div className="grid gap-3 border-t border-slate-200 pt-4">

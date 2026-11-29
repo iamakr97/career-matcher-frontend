@@ -4,7 +4,7 @@ import { safeMediaUrl } from '@/lib/assessment-contract'
 import type { AssessmentMediaDto } from '@/types/assessment'
 
 interface Props { media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: () => void }
-export const ChcAudio = ({ media, limit, busy, onPlayingChange, onComplete, onFailure }: Props) => {
+export const ChcAudio = ({ media, limit, allowReplay, busy, onPlayingChange, onComplete, onFailure }: Props) => {
   const audio = useRef<HTMLAudioElement>(null)
   const startedAt = useRef<number | null>(null)
   const playRef = useRef(false)
@@ -18,7 +18,7 @@ export const ChcAudio = ({ media, limit, busy, onPlayingChange, onComplete, onFa
   const [fallback, setFallback] = useState(false)
   const [playError, setPlayError] = useState(false)
   const source = fallback && media.fallback?.mediaType === 'audio' && safeMediaUrl(media.fallback.url) ? media.fallback.url : media.url
-  const valid = media.mediaType === 'audio' && safeMediaUrl(source) && Number.isSafeInteger(limit) && limit > 0
+  const valid = media.mediaType === 'audio' && safeMediaUrl(source) && limit === 1 && !allowReplay
   useEffect(() => {
     mounted.current = true
     const element = audio.current
@@ -46,7 +46,7 @@ export const ChcAudio = ({ media, limit, busy, onPlayingChange, onComplete, onFa
   const ended = () => {
     if (!mounted.current || completed.current || failedRef.current || startedAt.current === null) return
     const elapsed = Math.max(0, performance.now() - startedAt.current)
-    if (!Number.isFinite(elapsed)) { fail(); return }
+    if (!Number.isFinite(elapsed) || elapsed <= 0) { fail(); return }
     completed.current = true
     setDone(true)
     playRef.current = false

@@ -15,6 +15,13 @@ const domain = (value: unknown, choices: string[]): value is string => token(val
 const strings = (value: unknown): value is string[] => array(value, token)
 const pieces = (value: unknown): value is { key: string; label: string }[] => array(value, (piece) => object(piece) && token(piece.key) && readable(piece.label)) && unique(value.map((piece) => object(piece) ? piece.key : null))
 const keys = (value: Record<string, unknown>, allowed: string[]): boolean => Object.keys(value).every((key) => allowed.includes(key))
+export const equalPisaValue = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true
+  if (Array.isArray(left) || Array.isArray(right)) return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => equalPisaValue(item, right[index]))
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  const entries = Object.entries(left)
+  return entries.length === Object.keys(right).length && entries.every(([key, value]) => Object.hasOwn(right, key) && equalPisaValue(value, Object.getOwnPropertyDescriptor(right, key)?.value))
+}
 const actions = ['add', 'add_condition', 'add_rule', 'add_step', 'assign_group', 'change_minutes', 'change_variable', 'choose', 'choose_check', 'choose_rule', 'clear', 'connect', 'delete_step', 'join_steps', 'move', 'move_group', 'preview', 'recolour', 'redo', 'remove', 'remove_step', 'reorder', 'reorder_steps', 'repeat', 'replace', 'resize', 'resize_cloth', 'rotate', 'set_time', 'set_water', 'undo']
 const variants: Record<string, string> = {
   meaning_roles_3part_v1: 'meaning_builder', comic_locked_panels_v1: 'comic_builder', paired_visual_layout_v1: 'room_layout',
@@ -39,7 +46,9 @@ export const validPisaEditor = (value: unknown): value is PisaEditor => {
       if (!baseline(value.baseline, 'waterSlots') || !object(value.baseline) || !Array.isArray(value.baseline.waterSlots) || !token(value.baselineId) || !integer(value.baselineVersion, 1) || value.baselineTemplateUrl !== undefined && (typeof value.baselineTemplateUrl !== 'string' || !value.baselineTemplateUrl.length) || !array(value.groupLabels, (group) => object(group) && token(group.code) && token(group.label)) || !integer(value.totalMinutes, 1) || value.resourceCount !== 1 || value.resourceLabel !== undefined && !token(value.resourceLabel) || !strings(value.rules) || value.originalLocked !== true) return false
       const groups = value.groupLabels.map((group) => object(group) ? group.code : null)
       const original = value.baseline.waterSlots
-      return groups.length === 3 && unique(groups) && original.length === 3 && unique(original.map((slot) => object(slot) ? slot.group : null)) && original.every((slot) => object(slot) && groups.includes(slot.group) && integer(slot.minutes, 0)) && groups.every((group) => original.some((slot) => object(slot) && slot.group === group)) && original.filter((slot) => object(slot) && typeof slot.minutes === 'number' && slot.minutes > 0).length === 2 && original.reduce<number>((sum, slot) => sum + (object(slot) && typeof slot.minutes === 'number' ? slot.minutes : 0), 0) === value.totalMinutes
+      let sum = 0
+      for (const slot of original) { if (!object(slot) || !integer(slot.minutes, 0)) return false; sum += slot.minutes; if (!Number.isSafeInteger(sum)) return false }
+      return groups.length === 3 && unique(groups) && original.length === 3 && unique(original.map((slot) => object(slot) ? slot.group : null)) && original.every((slot) => object(slot) && groups.includes(slot.group) && integer(slot.minutes, 0)) && groups.every((group) => original.some((slot) => object(slot) && slot.group === group)) && original.filter((slot) => object(slot) && typeof slot.minutes === 'number' && slot.minutes > 0).length === 2 && sum === value.totalMinutes
     }
     case 'resource_return_revision_v1': return baseline(value.baseline, 'resourceReturn') && pieces(value.stepChoices) && strings(value.ruleChoices)
     case 'causal_pair_v1': return object(value.parts) && pieces(value.parts.cause) && array(value.parts.changesByCause, (item) => object(item) && token(item.causeKey) && pieces(item.changes)) && pieces(value.parts.effect) && strings(value.links) && value.outputCount === 2
@@ -108,11 +117,16 @@ export const validPisaOutput = (value: unknown, editor: PisaEditor, complete = f
       const graph = edgeList(value.edges, ids, undefined, true)
       return unique(ids) && graph !== 'invalid' && (!complete || value.steps.length >= editor.minConnectedSteps && graph === 'complete' && Array.isArray(value.edges) && value.edges.length === value.steps.length - 1)
     }
-    case 'timed_allocation_template_v1': return keys(value, ['variant', 'turns', 'rule']) && array(value.turns, (turn) => object(turn) && keys(turn, ['group', 'minutes']) && domain(turn.group, editor.groupLabels.map((group) => group.code)) && integer(turn.minutes, 1)) && (!complete || value.turns.length > 0) && value.turns.reduce<number>((sum, turn) => sum + (object(turn) && typeof turn.minutes === 'number' ? turn.minutes : 0), 0) <= editor.totalMinutes && (value.rule === undefined || domain(value.rule, editor.rules))
+    case 'timed_allocation_template_v1': {
+      if (!keys(value, ['variant', 'turns', 'rule']) || !array(value.turns, (turn) => object(turn) && keys(turn, ['group', 'minutes']) && domain(turn.group, editor.groupLabels.map((group) => group.code)) && integer(turn.minutes, 1)) || complete && value.turns.length === 0 || value.rule !== undefined && !domain(value.rule, editor.rules)) return false
+      let sum = 0
+      for (const turn of value.turns) { if (!object(turn) || !integer(turn.minutes, 1)) return false; sum += turn.minutes; if (!Number.isSafeInteger(sum)) return false }
+      return true
+    }
     case 'resource_return_revision_v1': return keys(value, ['variant', 'steps', 'rule']) && array(value.steps, (step) => domain(step, editor.stepChoices.map((choice) => choice.key))) && (!complete || value.steps.length > 0) && (value.rule === undefined || domain(value.rule, editor.ruleChoices))
     case 'causal_pair_v1': return keys(value, ['variant', 'reasons']) && pair(value.reasons, (reason) => object(reason) && keys(reason, ['causeKey', 'changeKey', 'effectKey', 'link']) && domain(reason.causeKey, editor.parts.cause.map((part) => part.key)) && domain(reason.changeKey, editor.parts.changesByCause.find((item) => item.causeKey === reason.causeKey)?.changes.map((part) => part.key) ?? []) && domain(reason.effectKey, editor.parts.effect.map((part) => part.key)) && domain(reason.link, editor.links))
     case 'cloth_experiment_v1': return keys(value, ['variant', 'clothA', 'clothB', 'check', 'repeats']) && cloth(value.clothA) && cloth(value.clothB) && object(value.clothA) && object(value.clothB) && typeof value.clothA.size === 'string' && typeof value.clothB.size === 'string' && typeof value.clothA.cups === 'number' && typeof value.clothB.cups === 'number' && editor.sizes.includes(value.clothA.size) && editor.sizes.includes(value.clothB.size) && editor.cupCounts.includes(value.clothA.cups) && editor.cupCounts.includes(value.clothB.cups) && domain(value.check, editor.checks.map((item) => item.key)) && typeof value.repeats === 'number' && editor.repeatCounts.includes(value.repeats)
-    case 'general_experiment_v1': return keys(value, ['variant', 'changes', 'check', 'repeats']) && array(value.changes, (item) => domain(item, editor.changeChoices)) && unique(value.changes) && (!complete || value.changes.length > 0) && domain(value.check, editor.checks.map((item) => item.key)) && editor.repeatCounts.includes(value.repeats as number)
+    case 'general_experiment_v1': return keys(value, ['variant', 'changes', 'check', 'repeats']) && array(value.changes, (item) => domain(item, editor.changeChoices)) && unique(value.changes) && (!complete || value.changes.length > 0) && domain(value.check, editor.checks.map((item) => item.key)) && typeof value.repeats === 'number' && editor.repeatCounts.includes(value.repeats)
     case 'story_revision_v1': return keys(value, ['variant', 'choices', 'shortLine']) && (value.shortLine === undefined || editor.optionalShortLine && validOptionalShortLine(value.shortLine, editor.shortLineLimit)) && roleMap(value.choices, editor.storyPieces.groups) && (!complete || object(value.choices) && Object.keys(value.choices).length === editor.storyPieces.groups.length)
     case 'investigation_builder_v1': {
       if (!keys(value, ['variant', 'materialKeys', 'nodes', 'edges']) || !array(value.materialKeys, (item) => domain(item, editor.materials.map((material) => material.key))) || !unique(value.materialKeys)) return false
@@ -146,10 +160,10 @@ export const validPisaResponseShape = (value: unknown): value is PisaResponse =>
   }
 }
 export const validPisaIntent = (question: AssessmentQuestionDto, intent: AssessmentOperationIntent): boolean => {
-  if (question.model !== 'pisa_creative_thinking' || question.interaction.kind !== 'constructed_activity' || !question.allowedOperations.includes(intent.operation)) return false
+  if (question.model !== 'pisa_creative_thinking' || question.interaction.kind !== 'constructed_activity' || !question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') return false
   const editor = question.interaction.editor
-  if (intent.operation === 'draft' || intent.operation === 'submit') return question.currentStep === 'editor' && intent.response.kind === 'constructed_activity' && validPisaOutput(intent.response.output, editor, intent.operation === 'submit') && (!('observation' in intent) || intent.observation === undefined || validCreativeObservation(intent.observation))
-  if (intent.operation === 'step') return validCreativeObservation(intent.observation) && (question.currentStep === 'media' ? 'mediaLoaded' in intent.observation && intent.observation.mediaLoaded === true : question.currentStep === 'practice' && 'practiceCompleted' in intent.observation && intent.observation.practiceCompleted === true)
-  if (intent.operation === 'interrupt') return token(intent.reason) && validCreativeObservation(intent.observation) && object(intent.observation) && array(intent.observation.technicalEvents, token, 32) && intent.observation.technicalEvents.length > 0
+  if (intent.operation === 'draft' || intent.operation === 'submit') return question.currentStep === 'editor' && intent.response.kind === 'constructed_activity' && validPisaOutput(intent.response.output, editor, intent.operation === 'submit') && !('observation' in intent)
+  if (intent.operation === 'step') return object(intent.observation) && validCreativeObservation(intent.observation) && (question.currentStep === 'media' ? Object.keys(intent.observation).length === 1 && intent.observation.mediaLoaded === true : question.currentStep === 'practice' && Object.keys(intent.observation).length === 1 && intent.observation.practiceCompleted === true)
+  if (intent.operation === 'interrupt') return ['media', 'practice', 'editor'].includes(question.currentStep) && token(intent.reason) && object(intent.observation) && validCreativeObservation(intent.observation) && Object.keys(intent.observation).length === 1 && array(intent.observation.technicalEvents, token, 32) && intent.observation.technicalEvents.length > 0
   return false
 }

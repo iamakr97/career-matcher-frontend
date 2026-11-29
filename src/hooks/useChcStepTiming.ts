@@ -9,7 +9,7 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
   const callback = useRef(onExpire)
   const [remainingMs, setRemainingMs] = useState<number | null>(durationMs)
   const [started, setStarted] = useState(false)
-  useEffect(() => { callback.current = onExpire }, [onExpire])
+  useEffect(() => { if (startedAt.current === null) callback.current = onExpire }, [onExpire])
   useEffect(() => {
     if (!enabled || durationMs === null || !Number.isFinite(durationMs) || durationMs < 0 || stopped.current || fired.current) return
     let firstFrame = 0

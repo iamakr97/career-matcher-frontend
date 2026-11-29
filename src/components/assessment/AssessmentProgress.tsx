@@ -8,9 +8,9 @@ export const AssessmentProgress = ({ state }: { state: AssessmentStateDto }) => 
   const extrasIssued = models.reduce((sum, item) => sum + (item.additionalQuestionsIssued ?? 0), 0)
   const extrasAnswered = models.reduce((sum, item) => sum + (item.additionalQuestionsAnswered ?? 0), 0)
   const currentPlan = progress.plannedQuestions + extrasIssued
-  const determinate = hasExtraCounts || progress.answeredQuestions <= progress.plannedQuestions
   const denominator = hasExtraCounts ? currentPlan : progress.plannedQuestions
-  const ratio = denominator > 0 ? Math.min(state.status === 'completed' ? 100 : 99, Math.max(0, progress.answeredQuestions / denominator * 100)) : 0
+  const determinate = denominator > 0 && progress.answeredQuestions <= denominator
+  const ratio = denominator > 0 ? Math.min(100, Math.max(0, progress.answeredQuestions / denominator * 100)) : 0
   const baseAnswered = model && model.additionalQuestionsAnswered !== undefined ? model.answeredQuestions - model.additionalQuestionsAnswered : undefined
   return <section aria-label="Assessment progress" className="mb-5 border-b border-slate-200 pb-4">
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-500"><span>{model?.name ?? 'Assessment'}</span><span>{model ? `Section ${index + 1} of ${models.length}` : `${progress.completedModels} of ${progress.totalModels} sections complete`}</span></div>

@@ -2,21 +2,25 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { assessmentError, type AssessmentError } from '@/lib/assessment-errors'
 import { validChcIntent, validSubmitPayload } from '@/lib/chc-contract'
-import { validPisaIntent } from '@/lib/pisa-contract'
+import { equalPisaValue, validPisaIntent } from '@/lib/pisa-contract'
 import { useCreateAssessmentMutation, useLazyGetAssessmentQuery, useLazyGetAssessmentReportQuery, useSubmitResponseMutation } from '@/services/assessmentApi'
 import type { AssessmentOperationIntent, AssessmentParticipant, AssessmentReportResponseDto, AssessmentStateDto, SubmitResponseDto } from '@/types/assessment'
 
 type Operation = 'idle' | 'loading' | 'registering' | 'submitting' | 'checking' | 'report'
-export type OperationOutcome = 'accepted' | 'rejected' | 'uncertain' | 'not_sent'
+export type OperationOutcome = 'accepted' | 'reconciled' | 'rejected' | 'uncertain' | 'not_sent'
+export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number }
 const processing = (state: AssessmentStateDto) => ['awaiting_evaluation', 'finalizing_scientific_results', 'generating_report'].includes(state.phase)
-const progressed = (state: AssessmentStateDto, payload: SubmitResponseDto): boolean =>
-  state.stateRevision > payload.expectedStateRevision && (
-    state.status === 'completed' && state.phase === 'report_ready' ||
-    state.currentQuestion !== null && (
-      state.currentQuestion.attemptId !== payload.attemptId ||
-      state.currentQuestion.currentStep !== payload.step
-    )
-  )
+const continuationPhase = (state: AssessmentStateDto | null) => !!state && !state.currentQuestion && (processing(state) || state.phase === 'report_failed')
+const classify = (state: AssessmentStateDto, payload: SubmitResponseDto): 'unchanged' | 'advanced' | 'processing' | 'draft' | 'same_step' => {
+  if (state.stateRevision <= payload.expectedStateRevision) return 'unchanged'
+  if (!state.currentQuestion && processing(state)) return 'processing'
+  if (state.phase === 'report_ready' || state.phase === 'report_failed' || state.currentQuestion?.attemptId !== payload.attemptId || state.currentQuestion?.currentStep !== payload.step) return 'advanced'
+  if (payload.operation === 'draft' && state.currentQuestion.interaction.kind === 'constructed_activity' && equalPisaValue(state.currentQuestion.interaction.draft, payload.response.output)) return 'draft'
+  return 'same_step'
+}
+const trace = (event: string, payload: SubmitResponseDto | null, state?: AssessmentStateDto, outcome?: string, reason?: string) => {
+  if (import.meta.env.DEV) console.debug('[assessment operation]', { event, attemptId: payload?.attemptId, requestId: payload?.requestId, step: payload?.step, expectedRevision: payload?.expectedStateRevision, operation: payload?.operation, returnedRevision: state?.stateRevision, returnedStep: state?.currentQuestion?.currentStep, outcome, reason })
+}
 
 export const useAssessmentSession = (assessmentId?: string) => {
   const navigate = useNavigate()
@@ -26,90 +30,136 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const [operation, setOperation] = useState<Operation>('idle')
   const [pollCount, setPollCount] = useState(0)
   const [hasPending, setHasPending] = useState(false)
+  const [hasContinuation, setHasContinuation] = useState(false)
+  const [pageVisible, setPageVisible] = useState(() => !document.hidden)
   const current = useRef<AssessmentStateDto | null>(null)
   const pending = useRef<SubmitResponseDto | null>(null)
-  const flight = useRef(false)
-  const mounted = useRef(true)
+  const continuation = useRef<SubmitResponseDto | null>(null)
+  const flight = useRef<object | null>(null)
+  const mounted = useRef(false)
   const scope = useRef(assessmentId)
+  const generation = useRef(0)
   const reportRequested = useRef(false)
   const [create] = useCreateAssessmentMutation()
   const [read] = useLazyGetAssessmentQuery()
   const [submit] = useSubmitResponseMutation()
   const [readReport] = useLazyGetAssessmentReportQuery()
 
-  const clearPending = (payload: SubmitResponseDto) => {
+  const owned = (id: string | undefined, token: number) => mounted.current && scope.current === id && generation.current === token
+  const clearPending = (payload: SubmitResponseDto, keepError = false) => {
     if (pending.current !== payload) return
     pending.current = null
     setHasPending(false)
-    setError(null)
+    if (!keepError) setError(null)
   }
 
-  const commit = useCallback((next: AssessmentStateDto): boolean => {
-    if (!mounted.current || scope.current !== assessmentId || next.assessmentId !== assessmentId || current.current && next.stateRevision < current.current.stateRevision) return false
+  const commit = useCallback((next: AssessmentStateDto, token: number): boolean => {
+    if (!owned(assessmentId, token) || next.assessmentId !== assessmentId || current.current && next.stateRevision < current.current.stateRevision) return false
     const previous = current.current
+    if (previous && next.stateRevision === previous.stateRevision && (previous.currentQuestion?.attemptId !== next.currentQuestion?.attemptId || previous.currentQuestion?.currentStep !== next.currentQuestion?.currentStep)) {
+      setError({ message: 'The assessment returned conflicting steps at the same revision. Check current state.', ambiguous: true, fields: {} })
+      return false
+    }
+    if (previous && equalPisaValue(previous, next)) return true
     current.current = next
     setState(next)
-    if (pending.current && progressed(next, pending.current)) {
-      pending.current = null
-      setHasPending(false)
-      setError(null)
-    }
+    if (next.currentQuestion || next.phase === 'report_ready') { continuation.current = null; setHasContinuation(false) }
     if (!previous || previous.phase !== next.phase || previous.activeModel !== next.activeModel || previous.currentQuestion?.attemptId !== next.currentQuestion?.attemptId || previous.currentQuestion?.currentStep !== next.currentQuestion?.currentStep) setPollCount(0)
     return true
   }, [assessmentId])
-  const begin = (kind: Operation) => {
-    if (flight.current) return false
-    flight.current = true
-    setOperation(kind)
-    return true
+  const reconcile = (payload: SubmitResponseDto, source: 'post' | 'get'): OperationOutcome => {
+    const authoritative = current.current
+    if (!authoritative) return 'uncertain'
+    const result = classify(authoritative, payload)
+    trace('reconcile', payload, authoritative, result)
+    if (continuationPhase(authoritative) && (payload.operation === 'submit' || payload.operation === 'interrupt')) { continuation.current = payload; setHasContinuation(true) }
+    if (result === 'processing' && source === 'post') { clearPending(payload); return 'accepted' }
+    if (result === 'advanced' || result === 'draft') {
+      clearPending(payload)
+      if (source === 'get') {
+        setError({ message: result === 'draft' ? 'The saved draft content was recovered from the current state.' : 'The assessment advanced. Check the current activity before continuing.', ambiguous: false, fields: {} })
+        return 'reconciled'
+      }
+      return 'accepted'
+    }
+    setError({ message: 'The saved response is unresolved. Check current state or retry the saved answer.', ambiguous: true, fields: {} })
+    return 'uncertain'
   }
-  const end = () => {
-    flight.current = false
-    if (mounted.current) setOperation('idle')
+  const begin = (kind: Operation) => {
+    if (flight.current) return null
+    const owner = {}
+    flight.current = owner
+    setOperation(kind)
+    return owner
+  }
+  const end = (owner: object, id: string | undefined, token: number) => {
+    if (!owned(id, token) || flight.current !== owner) return
+    flight.current = null
+    setOperation('idle')
   }
   const refresh = useCallback(async (initial = false) => {
     const requestedId = assessmentId
-    if (!requestedId || flight.current || !mounted.current || scope.current !== requestedId) return false
-    flight.current = true
-    setOperation(initial ? 'loading' : 'checking')
+    const token = generation.current
+    if (!requestedId || !owned(requestedId, token)) return false
+    const owner = begin(initial ? 'loading' : 'checking')
+    if (!owner) return false
     try {
       const next = await read({ assessmentId: requestedId }, false).unwrap()
-      if (mounted.current && scope.current === requestedId) {
-        const applied = commit(next)
-        if (applied && !pending.current) setError(null)
+      if (owned(requestedId, token)) {
+        const applied = commit(next, token)
+        if (applied && pending.current) reconcile(pending.current, 'get')
+        else if (applied) setError(null)
         return applied
       }
-    } catch (cause) { if (mounted.current && scope.current === requestedId) setError(assessmentError(cause)) }
-    finally { if (mounted.current && scope.current === requestedId) { flight.current = false; setOperation('idle') } }
+    } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
+    finally { end(owner, requestedId, token) }
     return false
   }, [assessmentId, read, commit])
   const fetchReport = useCallback(async () => {
     const requestedId = assessmentId
-    if (!requestedId || flight.current || !mounted.current || scope.current !== requestedId) return
-    flight.current = true
-    setOperation('report')
+    const token = generation.current
+    if (!requestedId || !owned(requestedId, token)) return
+    const owner = begin('report')
+    if (!owner) return
     reportRequested.current = true
     try {
       const next = await readReport({ assessmentId: requestedId }, false).unwrap()
-      if (mounted.current && scope.current === requestedId && next.assessmentId === requestedId) { setReport(next); setError(null) }
-    } catch (cause) { if (mounted.current && scope.current === requestedId) setError(assessmentError(cause)) }
-    finally { if (mounted.current && scope.current === requestedId) { flight.current = false; setOperation('idle') } }
+      if (owned(requestedId, token) && next.assessmentId === requestedId) { setReport(next); setError(null) }
+    } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
+    finally { end(owner, requestedId, token) }
   }, [assessmentId, readReport])
   useEffect(() => {
+    const token = ++generation.current
     mounted.current = true
     scope.current = assessmentId
     current.current = null
     pending.current = null
-    flight.current = false
+    continuation.current = null
+    flight.current = null
     reportRequested.current = false
-    if (assessmentId) queueMicrotask(() => { if (mounted.current && scope.current === assessmentId) void refresh(true) })
-    return () => { mounted.current = false; scope.current = undefined }
+    queueMicrotask(() => {
+      if (!owned(assessmentId, token)) return
+      setState(null)
+      setReport(null)
+      setError(null)
+      setOperation('idle')
+      setPollCount(0)
+      setHasPending(false)
+      setHasContinuation(false)
+      if (assessmentId) void refresh(true)
+    })
+    return () => { generation.current += 1; mounted.current = false; scope.current = undefined }
   }, [assessmentId, refresh])
+  useEffect(() => {
+    const update = () => setPageVisible(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
   useEffect(() => {
     if (state?.phase === 'report_ready' && state.status === 'completed' && !reportRequested.current && operation === 'idle') void fetchReport()
   }, [state, operation, fetchReport])
   useEffect(() => {
-    if (!state || !processing(state) && !(state.phase === 'report_ready' && (report?.status === 'processing' || report?.status === 'pending' || error?.reason === 'REPORT_NOT_STARTED')) || state.currentQuestion || pollCount >= 12 || operation !== 'idle' || document.hidden) return
+    if (!state || !processing(state) && !(state.phase === 'report_ready' && (report?.status === 'processing' || report?.status === 'pending' || error?.reason === 'REPORT_NOT_STARTED')) || state.currentQuestion || pollCount >= 12 || operation !== 'idle' || !pageVisible) return
     const timer = window.setTimeout(() => {
       if (document.hidden) return
       setPollCount((count) => count + 1)
@@ -117,54 +167,78 @@ export const useAssessmentSession = (assessmentId?: string) => {
       else void refresh()
     }, Math.min(10000, 2500 * 2 ** Math.min(pollCount, 2)))
     return () => window.clearTimeout(timer)
-  }, [state, report?.status, error?.reason, pollCount, operation, refresh, fetchReport])
+  }, [state, report?.status, error?.reason, pollCount, operation, pageVisible, refresh, fetchReport])
   const register = async (participant: AssessmentParticipant) => {
     const requestedId = assessmentId
-    if (requestedId || !mounted.current || scope.current !== requestedId || !begin('registering')) return
+    const token = generation.current
+    if (requestedId || !owned(requestedId, token)) return
+    const owner = begin('registering')
+    if (!owner) return
     try {
       const next = await create({ participant }).unwrap()
-      if (mounted.current && scope.current === requestedId) navigate(`/assessment/${encodeURIComponent(next.assessmentId)}`)
-    } catch (cause) { if (mounted.current && scope.current === requestedId) setError(assessmentError(cause)) }
-    finally { if (mounted.current && scope.current === requestedId) end() }
+      if (owned(requestedId, token)) navigate(`/assessment/${encodeURIComponent(next.assessmentId)}`)
+    } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
+    finally { end(owner, requestedId, token) }
   }
   const send = async (payload: SubmitResponseDto): Promise<OperationOutcome> => {
     const requestedId = assessmentId
-    if (!requestedId || !mounted.current || scope.current !== requestedId || !begin('submitting')) return 'not_sent'
+    const token = generation.current
+    if (!requestedId || !owned(requestedId, token) || pending.current !== payload && !(continuation.current === payload && continuationPhase(current.current))) return 'not_sent'
+    const owner = begin('submitting')
+    if (!owner) return 'not_sent'
+    trace('send', payload)
     try {
       const next = await submit({ assessmentId: requestedId, payload }).unwrap()
-      if (!mounted.current || scope.current !== requestedId) return 'not_sent'
-      const applied = commit(next)
-      if (!applied && current.current && progressed(current.current, payload)) { clearPending(payload); return 'accepted' }
-      if (applied && (progressed(next, payload) || payload.operation === 'draft' && next.stateRevision > payload.expectedStateRevision && next.currentQuestion?.attemptId === payload.attemptId && next.currentQuestion.currentStep === payload.step)) {
-        clearPending(payload)
-        return 'accepted'
-      }
-      setError({ message: 'Your answer may have been saved. Check its status or retry the saved answer.', ambiguous: true, fields: {} })
-      return 'uncertain'
+      if (!owned(requestedId, token)) return 'not_sent'
+      commit(next, token)
+      const result = reconcile(payload, current.current === next ? 'post' : 'get')
+      trace('response', payload, current.current ?? undefined, result)
+      return result
     } catch (cause) {
-      if (!mounted.current || scope.current !== requestedId) return 'not_sent'
+      if (!owned(requestedId, token)) return 'not_sent'
       const failure = assessmentError(cause)
       if (failure.ambiguous || failure.status === 409) {
         try {
           const next = await read({ assessmentId: requestedId }, false).unwrap()
-          if (!mounted.current || scope.current !== requestedId) return 'not_sent'
-          if (commit(next) && progressed(next, payload) || current.current && progressed(current.current, payload)) { clearPending(payload); return 'accepted' }
+          if (!owned(requestedId, token)) return 'not_sent'
+          commit(next, token)
+          if (failure.reason === 'REQUEST_CONFLICT') {
+            clearPending(payload, true)
+            if (continuation.current === payload) { continuation.current = null; setHasContinuation(false) }
+            setError({ message: 'The saved request conflicts with another response. Check current state before continuing.', ambiguous: false, fields: {} })
+            return 'rejected'
+          }
+          const result = reconcile(payload, 'get')
+          if (result === 'accepted' || result === 'reconciled') return failure.status === 409 ? 'reconciled' : result
         } catch (recoveryCause) {
-          if (!mounted.current || scope.current !== requestedId) return 'not_sent'
+          if (!owned(requestedId, token)) return 'not_sent'
           if (assessmentError(recoveryCause).status === 'PARSING_ERROR') setError({ message: 'The assessment service returned an unexpected response.', ambiguous: true, fields: {} })
         }
-        setError({ message: failure.status === 'PARSING_ERROR' ? 'The assessment service returned an unexpected response.' : failure.status === 409 && failure.reason === 'REQUEST_CONFLICT' ? 'The saved request conflicts with another response. Check the current state before continuing.' : 'Your answer may have been saved. Check its status or retry the saved answer.', ambiguous: true, fields: {} })
+        if (failure.reason === 'REQUEST_CONFLICT' || failure.reason === 'STATE_CONFLICT' && current.current && current.current.stateRevision > payload.expectedStateRevision) {
+          clearPending(payload, true)
+          if (continuation.current === payload) { continuation.current = null; setHasContinuation(false) }
+          setError({ message: 'The saved request conflicts with another response. Check current state before continuing.', ambiguous: false, fields: {} })
+          trace('rejected', payload, current.current ?? undefined, 'rejected', failure.reason)
+          return 'rejected'
+        }
+        setError({ message: 'The saved response is unresolved. Check current state or retry the saved answer.', ambiguous: true, fields: {} })
+        trace('uncertain', payload, current.current ?? undefined, 'uncertain', failure.reason)
         return 'uncertain'
       }
-      clearPending(payload)
+      clearPending(payload, true)
+      if (continuation.current === payload) { continuation.current = null; setHasContinuation(false) }
       setError(failure)
+      trace('rejected', payload, current.current ?? undefined, 'rejected', failure.reason)
       return 'rejected'
-    } finally { if (mounted.current && scope.current === requestedId) end() }
+    } finally { end(owner, requestedId, token) }
   }
-  const submitOperation = async (intent: AssessmentOperationIntent): Promise<OperationOutcome> => {
+  const submitOperation = async (intent: AssessmentOperationIntent, issued: AssessmentOperationBinding): Promise<OperationOutcome> => {
     const saved = current.current
     const question = saved?.currentQuestion
-    if (!saved || !question || flight.current || pending.current || saved.phase !== 'administering' || saved.status !== 'active' || !question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') return 'not_sent'
+    if (!owned(assessmentId, generation.current) || issued.assessmentId !== assessmentId || !saved || !question || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== saved.stateRevision || flight.current || pending.current || saved.phase !== 'administering' || saved.status !== 'active' || !question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') {
+      trace('stale callback', null, saved ?? undefined, 'not_sent')
+      return 'not_sent'
+    }
     if (question.interaction.kind === 'choice') {
       if (intent.operation !== 'submit' || intent.response.kind !== 'choice' || question.interaction.selectionMode !== 'single') return 'not_sent'
       const groupId = question.interaction.optionGroupId
@@ -174,19 +248,16 @@ export const useAssessmentSession = (assessmentId?: string) => {
     }
     if (question.interaction.kind === 'performance' && !validChcIntent(question, intent)) { setError({ message: 'This response does not match the issued performance step.', ambiguous: false, fields: {} }); return 'rejected' }
     if (question.interaction.kind === 'constructed_activity' && !validPisaIntent(question, intent)) { setError({ message: 'Complete the issued activity fields before continuing.', ambiguous: false, fields: {} }); return 'rejected' }
-    const common = { attemptId: question.attemptId, requestId: crypto.randomUUID(), expectedStateRevision: saved.stateRevision, step: question.currentStep }
-    const payload: SubmitResponseDto = { ...common, ...intent }
+    const common = { attemptId: issued.attemptId, requestId: crypto.randomUUID(), expectedStateRevision: issued.stateRevision, step: issued.step }
+    const payload: SubmitResponseDto = { ...structuredClone(intent), ...common }
     if (!validSubmitPayload(payload)) { setError({ message: 'The response format is invalid.', ambiguous: false, fields: {} }); return 'rejected' }
     pending.current = payload
     setHasPending(true)
     return send(payload)
   }
-  const submitChoice = (selectedOptionId: string) => submitOperation({ operation: 'submit', response: { kind: 'choice', selectedOptionId } })
-  const retrySaved = async () => { if (pending.current) await send(pending.current) }
-  const checkAgain = async () => {
-    const hadPending = pending.current
-    const checked = await refresh()
-    if (checked && hadPending && pending.current === hadPending) setError({ message: 'Your answer may still be processing. Retry the same response if needed.', ambiguous: true, fields: {} })
-  }
-  return { state, report, error, operation, pollCount, hasPending, register, refresh: checkAgain, fetchReport, submitChoice, submitOperation, retrySaved }
+  const submitChoice = (selectedOptionId: string, issued: AssessmentOperationBinding) => submitOperation({ operation: 'submit', response: { kind: 'choice', selectedOptionId } }, issued)
+  const retrySaved = async () => { if (pending.current) { trace('replay', pending.current); await send(pending.current) } }
+  const retryContinuation = async () => { if (continuation.current && continuationPhase(current.current)) { trace('continuation replay', continuation.current); await send(continuation.current) } }
+  const checkAgain = async () => { await refresh() }
+  return { state, report, error, operation, pollCount, hasPending, hasContinuation, register, refresh: checkAgain, fetchReport, submitChoice, submitOperation, retrySaved, retryContinuation }
 }

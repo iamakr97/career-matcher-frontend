@@ -19,6 +19,7 @@ const completeOriginal = (original: PisaBaseline['generalExperiment']): boolean 
   }
 }
 type CausalChoice = Partial<PisaCauseChain>
+const completeChain = (value: CausalChoice): value is PisaCauseChain => !!value.causeKey && !!value.changeKey && !!value.effectKey && !!value.link
 export const PisaCausalEditor = ({ editor, draft, blocked, busy, locked, onOperation, onCheck }: PisaEditorProps<'causal_pair_v1'>) => {
   const [reasons, setReasons] = useState<[CausalChoice, CausalChoice]>(draft?.variant === 'causal_pair_v1' ? draft.reasons : [{}, {}])
   const disabled = blocked || busy || locked
@@ -34,11 +35,7 @@ export const PisaCausalEditor = ({ editor, draft, blocked, busy, locked, onOpera
       return next
     })
   }
-  const complete = reasons.every((reason) => reason.causeKey && reason.changeKey && reason.effectKey && reason.link)
-  const output: PisaResponse | null = complete ? { variant: 'causal_pair_v1', reasons: [
-    { causeKey: reasons[0].causeKey!, changeKey: reasons[0].changeKey!, effectKey: reasons[0].effectKey!, link: reasons[0].link! },
-    { causeKey: reasons[1].causeKey!, changeKey: reasons[1].changeKey!, effectKey: reasons[1].effectKey!, link: reasons[1].link! },
-  ] } : null
+  const output: PisaResponse | null = completeChain(reasons[0]) && completeChain(reasons[1]) ? { variant: 'causal_pair_v1', reasons: [reasons[0], reasons[1]] } : null
   return <div className="grid gap-5">{([0, 1] as const).map((index) => <fieldset key={index} disabled={disabled} className={cardClass}><legend className="px-1 font-semibold">Reason {index + 1}</legend><Select label="Cause" value={reasons[index].causeKey ?? ''} options={editor.parts.cause} disabled={disabled} onChange={(value) => change(index, 'causeKey', value)} /><Select label="Change" value={reasons[index].changeKey ?? ''} options={editor.parts.changesByCause.find((item) => item.causeKey === reasons[index].causeKey)?.changes ?? []} disabled={disabled || !reasons[index].causeKey} onChange={(value) => change(index, 'changeKey', value)} /><Select label="Effect" value={reasons[index].effectKey ?? ''} options={editor.parts.effect} disabled={disabled} onChange={(value) => change(index, 'effectKey', value)} /><Select label="Link" value={reasons[index].link ?? ''} options={keyed(editor.links)} disabled={disabled} onChange={(value) => change(index, 'link', value)} /><p className="text-sm text-slate-600">{[reasons[index].causeKey, reasons[index].changeKey, reasons[index].effectKey].map((key) => key ? humanLabel(key) : '…').join(' → ')}</p></fieldset>)}<PisaEditorFooter output={output} editor={editor} blocked={blocked} busy={busy} locked={locked} onOperation={onOperation} onCheck={onCheck} /></div>
 }
 

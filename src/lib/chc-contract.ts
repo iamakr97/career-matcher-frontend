@@ -7,7 +7,7 @@ const id = (value: unknown): value is string => text(value, 128) && value.length
 const integer = (value: unknown, minimum = 0): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum
 const duration = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
 const list = (value: unknown, check: (item: unknown) => boolean, max = 256): value is unknown[] => Array.isArray(value) && value.length <= max && value.every(check)
-const keys = (value: Record<string, unknown>, allowed: string[]): boolean => Object.keys(value).every((key) => allowed.includes(key))
+const keys = (value: object, allowed: string[]): boolean => Object.keys(value).every((key) => allowed.includes(key))
 const optional = (value: unknown, check: (item: unknown) => boolean): boolean => value === undefined || check(value)
 const oneOf = (value: unknown, choices: string[]): boolean => typeof value === 'string' && choices.includes(value)
 const events = ['acknowledgement', 'presentation', 'practice', 'study', 'hide', 'retention', 'cue', 'interference', 'playback', 'response', 'interruption', 'technical_failure']
@@ -22,6 +22,26 @@ const responseDomain = (items: unknown, positional: boolean, rows?: number, colu
   if (!Array.isArray(items) || items.length > 256 || !items.every((item: unknown): item is string => typeof item === 'string' && item.trim().length > 0)) return false
   const tokens: string[] = items
   return new Set(tokens).size === tokens.length && (!positional || positionalDomain(tokens, rows, columns))
+}
+export const resolveChcStepTiming = (question: AssessmentQuestionDto): { durationMs: number | null; sequential: boolean; valid: boolean } => {
+  if (question.interaction.kind !== 'performance') return { durationMs: null, sequential: false, valid: false }
+  const step = question.interaction.protocol
+  const exposure = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:exposure:([1-9]\\d*)$`).exec(question.currentStep)
+  const gap = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:gap:([1-9]\\d*)$`).exec(question.currentStep)
+  const sequential = step.event === 'study' && (!!exposure || !!gap)
+  if (step.event === 'study' && (exposure || gap)) {
+    const s = step.stimulus
+    const count = Number(!!s?.current) + Number(!!s?.currentEvent) + (s?.tokens?.length ?? 0) + (s?.numberTokens?.length ?? 0) + (s?.highlightOrder?.length ?? 0)
+    const blank = !s?.studyText && !s?.studyPairs?.length && !s?.studyFacts?.length && !s?.rowA?.length && !s?.rowB?.length && !s?.media && !s?.optionGroup
+    const durationMs = gap ? step.timing.interTokenGapMs : step.timing.perTokenExposureMs
+    const valid = step.unitId === null && step.exposureGap === !!gap && blank && (gap ? count === 0 && durationMs !== null && duration(durationMs) : count === 1 && durationMs !== null && duration(durationMs) && durationMs > 0)
+    return { durationMs, sequential, valid }
+  }
+  if (step.event === 'study' && (step.exposureGap || /:(?:exposure|gap):/.test(question.currentStep) || step.taskMode === 'sequence_memory' && (step.stimulus?.tokens?.length ?? 0) > 1 && step.phase === 'study')) return { durationMs: null, sequential: false, valid: false }
+  const durationMs = step.event === 'response' ? step.timing.responseWindowMs : step.event === 'study' ? step.timing.studyExposureMs : step.event === 'retention' ? step.timing.retentionDelayMs : step.event === 'cue' ? step.timing.ruleCueExposureMs : step.event === 'interference' ? step.timing.interferenceDurationMs : step.event === 'hide' ? step.timing.interUnitGapMs : null
+  const row = step.event === 'study' && (step.phase === 'study_row_A' || step.phase === 'study_row_B')
+  const rowValid = !row || durationMs !== null && durationMs > 0 && (step.phase === 'study_row_A' ? !!step.stimulus?.rowA?.length && !step.stimulus.rowB?.length : !!step.stimulus?.rowB?.length && !step.stimulus.rowA?.length)
+  return { durationMs, sequential, valid: rowValid && (durationMs === null || duration(durationMs) && (step.event !== 'response' || durationMs > 0)) }
 }
 
 const optionGroup = (value: unknown, media: (value: unknown) => boolean): boolean => {
@@ -75,8 +95,11 @@ export const validSubmitPayload = (value: unknown): value is SubmitResponseDto =
 export const validChcIntent = (question: AssessmentQuestionDto, intent: AssessmentOperationIntent): boolean => {
   if (question.interaction.kind !== 'performance') return false
   const step = question.interaction.protocol
-  if (intent.operation === 'interrupt') return question.allowedOperations.includes('interrupt')
-  if (intent.operation === 'skip') return question.allowedOperations.includes('skip')
+  if (!question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') return false
+  if (intent.operation === 'interrupt') return id(intent.reason) && intent.observation !== undefined && validChcObservation(intent.observation) && intent.observation.event === 'interruption' && keys(intent.observation, ['event', 'unitId', 'observedElapsedMs']) && intent.observation.unitId === (step.unitId ?? undefined)
+  if (intent.operation === 'skip') return id(intent.reason)
+  const timing = resolveChcStepTiming(question)
+  if (!timing.valid) return false
   const group = step.stimulus?.optionGroup ?? question.presentation.options.find((item) => item.groupId === step.optionGroupId)
   const responseValid = (response: unknown): boolean => {
     if (!record(response)) return false
@@ -103,15 +126,25 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
     }
     return false
   }
-  if (intent.operation === 'submit') return intent.response.kind === 'performance' && (!('observation' in intent) || intent.observation === undefined) && step.event === 'response' && step.responseKind === intent.response.response.kind && responseValid(intent.response.response)
+  if (intent.operation === 'submit') {
+    if (intent.response.kind !== 'performance' || step.event !== 'response' || step.unitId !== null || step.responseKind !== intent.response.response.kind || !responseValid(intent.response.response)) return false
+    const observation = 'observation' in intent ? intent.observation : undefined
+    if (timing.durationMs === null) return observation === undefined && ['option', 'ordered', 'filtered_ordered'].includes(intent.response.response.kind)
+    return intent.response.response.kind === 'option' && observation !== undefined && validChcObservation(observation) && keys(observation, ['event', 'observedElapsedMs']) && observation.event === 'response' && duration(observation.observedElapsedMs) && observation.observedElapsedMs > 0
+  }
   if (intent.operation !== 'step' || !('event' in intent.observation)) return false
   const observation = intent.observation
-  if (observation.event !== step.event && observation.event !== 'interruption' && observation.event !== 'technical_failure') return false
-  if (step.unitId !== null && observation.unitId !== step.unitId) return false
-  if (observation.playbackCount !== undefined && (step.event !== 'playback' || step.timing.playbackLimit === null || observation.playbackCount > step.timing.playbackLimit)) return false
-  if (step.event === 'practice' && (step.practiceRound === undefined || observation.practiceRound !== step.practiceRound || observation.unitResponse?.response?.kind !== 'option')) return false
-  if (observation.unitResponse && (observation.unitResponse.unitId !== step.unitId || (observation.unitResponse.state === 'omitted' ? !(step.event === 'response' && step.omissionAllowed === true && observation.unitResponse.response === undefined) : observation.unitResponse.state !== 'submitted' || !responseValid(observation.unitResponse.response)))) return false
-  if (step.event === 'response' && observation.unitResponse?.state === 'submitted' && observation.unitResponse.response?.kind !== step.responseKind) return false
-  if (observation.response && !responseValid(observation.response)) return false
-  return true
+  if (!validChcObservation(observation) || observation.event !== step.event || observation.unitId !== (step.unitId ?? undefined)) return false
+  if (step.event === 'practice') return keys(observation, ['event', 'unitId', 'practiceRound', 'unitResponse']) && !!step.unitId && step.practiceRound !== undefined && observation.practiceRound === step.practiceRound && observation.unitResponse?.unitId === step.unitId && observation.unitResponse.state === 'submitted' && observation.unitResponse.response?.kind === 'option' && responseValid(observation.unitResponse.response)
+  if (step.event === 'playback') return keys(observation, ['event', 'unitId', 'playbackCount', 'observedDurationMs']) && step.timing.playbackLimit === 1 && step.timing.allowReplay === false && observation.playbackCount === 1 && duration(observation.observedDurationMs) && observation.observedDurationMs > 0
+  if (step.event === 'response') {
+    const item = observation.unitResponse
+    if (!keys(observation, ['event', 'unitId', 'unitResponse', 'observedElapsedMs']) || !step.unitId || !item || item.unitId !== step.unitId || observation.response !== undefined) return false
+    if (item.state === 'omitted') {
+      if (step.omissionAllowed !== true || item.response !== undefined) return false
+    } else if (item.state !== 'submitted' || item.response?.kind !== step.responseKind || !responseValid(item.response)) return false
+    return timing.durationMs === null ? item.elapsedMs === undefined && observation.observedElapsedMs === undefined : duration(item.elapsedMs) && item.elapsedMs === observation.observedElapsedMs
+  }
+  if (!['acknowledgement', 'presentation', 'study', 'hide', 'retention', 'cue'].includes(step.event)) return false
+  return timing.durationMs === null ? keys(observation, ['event', 'unitId']) : keys(observation, ['event', 'unitId', 'observedDurationMs']) && duration(observation.observedDurationMs)
 }

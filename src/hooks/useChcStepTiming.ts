@@ -9,9 +9,9 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
   const callback = useRef(onExpire)
   const [remainingMs, setRemainingMs] = useState<number | null>(durationMs)
   const [started, setStarted] = useState(false)
-  useEffect(() => { if (startedAt.current === null) callback.current = onExpire }, [onExpire])
+  useEffect(() => { callback.current = onExpire }, [onExpire])
   useEffect(() => {
-    if (!enabled || durationMs === null || !Number.isFinite(durationMs) || durationMs < 0 || stopped.current || fired.current) return
+    if (!enabled || durationMs !== null && (!Number.isFinite(durationMs) || durationMs < 0) || stopped.current || fired.current) return
     let firstFrame = 0
     let secondFrame = 0
     let interval = 0
@@ -31,12 +31,12 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
       if (stopped.current || fired.current || document.hidden) return
       if (startedAt.current === null) {
         startedAt.current = performance.now()
-        deadline.current = startedAt.current + durationMs
+        deadline.current = durationMs === null ? null : startedAt.current + durationMs
         setStarted(true)
       }
       tick()
       if (!fired.current && deadline.current !== null) {
-        interval = window.setInterval(tick, Math.min(250, Math.max(25, durationMs)))
+        interval = window.setInterval(tick, Math.min(250, Math.max(25, durationMs ?? 250)))
         timeout = window.setTimeout(tick, Math.max(0, deadline.current - performance.now()))
       }
     }

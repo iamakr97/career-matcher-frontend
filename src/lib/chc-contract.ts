@@ -6,7 +6,7 @@ const text = (value: unknown, max = 4096): value is string => typeof value === '
 const id = (value: unknown): value is string => text(value, 128) && value.length > 0
 const integer = (value: unknown, minimum = 0): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum
 const duration = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
-const list = (value: unknown, check: (item: unknown) => boolean, max = 256): value is unknown[] => Array.isArray(value) && value.length <= max && value.every(check)
+const list = (value: unknown, check: (item: unknown) => boolean, max = 256): value is unknown[] => Array.isArray(value) && value.length <= max && value.every((item) => check(item))
 const keys = (value: object, allowed: string[]): boolean => Object.keys(value).every((key) => allowed.includes(key))
 const optional = (value: unknown, check: (item: unknown) => boolean): boolean => value === undefined || check(value)
 const oneOf = (value: unknown, choices: string[]): boolean => typeof value === 'string' && choices.includes(value)
@@ -23,9 +23,10 @@ const responseDomain = (items: unknown, positional: boolean, rows?: number, colu
   const tokens: string[] = items
   return new Set(tokens).size === tokens.length && (!positional || positionalDomain(tokens, rows, columns))
 }
-export const resolveChcStepTiming = (question: AssessmentQuestionDto): { durationMs: number | null; sequential: boolean; valid: boolean } => {
-  if (question.interaction.kind !== 'performance') return { durationMs: null, sequential: false, valid: false }
+export const resolveChcStepTiming = (question: AssessmentQuestionDto): { durationMs: number | null; requiresElapsedMs: boolean; sequential: boolean; valid: boolean } => {
+  if (question.interaction.kind !== 'performance') return { durationMs: null, requiresElapsedMs: false, sequential: false, valid: false }
   const step = question.interaction.protocol
+  const requiresElapsedMs = step.event === 'response' && step.timing.requiresElapsedMs
   const exposure = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:exposure:([1-9]\\d*)$`).exec(question.currentStep)
   const gap = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:gap:([1-9]\\d*)$`).exec(question.currentStep)
   const sequential = step.event === 'study' && (!!exposure || !!gap)
@@ -34,14 +35,16 @@ export const resolveChcStepTiming = (question: AssessmentQuestionDto): { duratio
     const count = Number(!!s?.current) + Number(!!s?.currentEvent) + (s?.tokens?.length ?? 0) + (s?.numberTokens?.length ?? 0) + (s?.highlightOrder?.length ?? 0)
     const blank = !s?.studyText && !s?.studyPairs?.length && !s?.studyFacts?.length && !s?.rowA?.length && !s?.rowB?.length && !s?.media && !s?.optionGroup
     const durationMs = gap ? step.timing.interTokenGapMs : step.timing.perTokenExposureMs
-    const valid = step.unitId === null && step.exposureGap === !!gap && blank && (gap ? count === 0 && durationMs !== null && duration(durationMs) : count === 1 && durationMs !== null && duration(durationMs) && durationMs > 0)
-    return { durationMs, sequential, valid }
+    const gapMatches = (step.exposureGap === true) === Boolean(gap)
+    if (!gapMatches && import.meta.env.DEV) console.debug('[CHC step contract]', { field: 'interaction.protocol.exposureGap', currentStep: question.currentStep, expected: Boolean(gap), received: step.exposureGap })
+    const valid = gapMatches && blank && (gap ? count === 0 && durationMs !== null && duration(durationMs) : count === 1 && durationMs !== null && duration(durationMs) && durationMs > 0)
+    return { durationMs, requiresElapsedMs, sequential, valid }
   }
-  if (step.event === 'study' && (step.exposureGap || /:(?:exposure|gap):/.test(question.currentStep) || step.taskMode === 'sequence_memory' && (step.stimulus?.tokens?.length ?? 0) > 1 && step.phase === 'study')) return { durationMs: null, sequential: false, valid: false }
+  if (step.event === 'study' && (step.exposureGap || /:(?:exposure|gap):/.test(question.currentStep) || step.taskMode === 'sequence_memory' && (step.stimulus?.tokens?.length ?? 0) > 1 && step.phase === 'study')) return { durationMs: null, requiresElapsedMs, sequential: false, valid: false }
   const durationMs = step.event === 'response' ? step.timing.responseWindowMs : step.event === 'study' ? step.timing.studyExposureMs : step.event === 'retention' ? step.timing.retentionDelayMs : step.event === 'cue' ? step.timing.ruleCueExposureMs : step.event === 'interference' ? step.timing.interferenceDurationMs : step.event === 'hide' ? step.timing.interUnitGapMs : null
   const row = step.event === 'study' && (step.phase === 'study_row_A' || step.phase === 'study_row_B')
   const rowValid = !row || durationMs !== null && durationMs > 0 && (step.phase === 'study_row_A' ? !!step.stimulus?.rowA?.length && !step.stimulus.rowB?.length : !!step.stimulus?.rowB?.length && !step.stimulus.rowA?.length)
-  return { durationMs, sequential, valid: rowValid && (durationMs === null || duration(durationMs) && (step.event !== 'response' || durationMs > 0)) }
+  return { durationMs, requiresElapsedMs, sequential, valid: rowValid && (durationMs === null || duration(durationMs) && (step.event !== 'response' || durationMs > 0)) && (step.event === 'response' || !step.timing.requiresElapsedMs) && (step.event !== 'response' || durationMs === null || requiresElapsedMs) }
 }
 
 const optionGroup = (value: unknown, media: (value: unknown) => boolean): boolean => {
@@ -53,10 +56,16 @@ const optionGroup = (value: unknown, media: (value: unknown) => boolean): boolea
 export const validChcStep = (value: unknown, media: (value: unknown) => boolean): value is AssessmentPerformanceStepDto => {
   if (!record(value) || !oneOf(value.taskMode, ['static_choice', 'audio_comprehension', 'visual_memory', 'sequence_memory', 'learn_retain_retrieve', 'timed_fluency']) || !oneOf(value.questionType, ['single_select', 'multi_trial_single_select', 'ordered_sequence', 'ordered_position_sequence', 'filtered_ordered_sequence', 'multi_trial_binary', 'multi_trial_multi_select']) || !oneOf(value.responseFamily, ['picture_pattern_selection', 'logic_number_selection', 'shape_spatial', 'picture_memory_order', 'number_letter_memory', 'learn_remember', 'fast_matching', 'words_pictures_listening']) || !id(value.phase) || !oneOf(value.event, events) || !(value.responseKind === null || oneOf(value.responseKind, kinds)) || !(value.unitId === null || id(value.unitId)) || !optional(value.optionGroupId, id) || !(value.unitIndex === null || integer(value.unitIndex, 1)) || !(value.unitCount === null || integer(value.unitCount, 1)) || (value.unitIndex !== null && value.unitCount !== null && value.unitIndex > value.unitCount)) return false
   const timing = value.timing
-  if (!record(timing) || !['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => timing[key] === null || duration(timing[key])) || !(timing.playbackLimit === null || integer(timing.playbackLimit, 1)) || typeof timing.allowReplay !== 'boolean' || typeof timing.studyVisibleDuringResponse !== 'boolean') return false
+  if (!record(timing) || typeof timing.requiresElapsedMs !== 'boolean' || !['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => timing[key] === null || duration(timing[key])) || !(timing.playbackLimit === null || integer(timing.playbackLimit, 1)) || typeof timing.allowReplay !== 'boolean' || typeof timing.studyVisibleDuringResponse !== 'boolean') return false
   const s = value.stimulus
+  if (import.meta.env.DEV && record(s)) {
+    const invalidTextArray = ['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].find((key) => s[key] !== undefined && !list(s[key], text))
+    if (invalidTextArray) console.debug('[CHC response contract]', { field: `interaction.protocol.stimulus.${invalidTextArray}`, reason: 'Expected an array of at most 256 strings, each at most 4096 characters.' })
+  }
   if (s !== undefined && (!record(s) || !['text', 'cue', 'current', 'sample', 'candidate', 'studyText'].every((key) => optional(s[key], text)) || !optional(s.currentEvent, (event) => record(event) && text(event.channel) && text(event.token)) || !['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].every((key) => optional(s[key], (items) => list(items, text))) || !optional(s.numberTokens, (items) => list(items, (item) => typeof item === 'number' && Number.isFinite(item))) || !optional(s.gridRows, (item) => integer(item, 1)) || !optional(s.gridColumns, (item) => integer(item, 1)) || (s.gridRows !== undefined && s.gridColumns !== undefined && (Number(s.gridRows) * Number(s.gridColumns) > 256 || (Array.isArray(s.cells) && s.cells.length > Number(s.gridRows) * Number(s.gridColumns)))) || !optional(s.studyPairs, (items) => list(items, (pair) => record(pair) && id(pair.cue) && optional(pair.target, text) && optional(pair.targetSequence, (tokens) => list(tokens, text)) && optional(pair.context, text))) || !optional(s.studyFacts, (items) => list(items, (fact) => record(fact) && ['text', 'signal', 'object', 'destination', 'event', 'location'].every((key) => optional(fact[key], text)))) || !optional(s.optionGroup, (group) => optionGroup(group, media)) || !optional(s.media, media))) return false
-  return optional(value.responseTokens, (items) => responseDomain(items, value.questionType === 'ordered_position_sequence' && value.responseKind === 'ordered', record(s) && typeof s.gridRows === 'number' ? s.gridRows : undefined, record(s) && typeof s.gridColumns === 'number' ? s.gridColumns : undefined)) && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
+  const validTokens = optional(value.responseTokens, (items) => responseDomain(items, value.questionType === 'ordered_position_sequence' && value.responseKind === 'ordered', record(s) && typeof s.gridRows === 'number' ? s.gridRows : undefined, record(s) && typeof s.gridColumns === 'number' ? s.gridColumns : undefined))
+  if (!validTokens && import.meta.env.DEV) console.debug('[CHC response contract]', { field: 'interaction.protocol.responseTokens', reason: 'Expected unique, non-empty response tokens within the issued position domain.' })
+  return validTokens && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
 }
 
 export const validChcTaskResponse = (value: unknown): value is ChcTaskResponse => {
@@ -129,7 +138,7 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
   if (intent.operation === 'submit') {
     if (intent.response.kind !== 'performance' || step.event !== 'response' || step.unitId !== null || step.responseKind !== intent.response.response.kind || !responseValid(intent.response.response)) return false
     const observation = 'observation' in intent ? intent.observation : undefined
-    if (timing.durationMs === null) return observation === undefined && ['option', 'ordered', 'filtered_ordered'].includes(intent.response.response.kind)
+    if (!timing.requiresElapsedMs) return observation === undefined && ['option', 'ordered', 'filtered_ordered'].includes(intent.response.response.kind)
     return intent.response.response.kind === 'option' && observation !== undefined && validChcObservation(observation) && keys(observation, ['event', 'observedElapsedMs']) && observation.event === 'response' && duration(observation.observedElapsedMs) && observation.observedElapsedMs > 0
   }
   if (intent.operation !== 'step' || !('event' in intent.observation)) return false
@@ -143,8 +152,9 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
     if (item.state === 'omitted') {
       if (step.omissionAllowed !== true || item.response !== undefined) return false
     } else if (item.state !== 'submitted' || item.response?.kind !== step.responseKind || !responseValid(item.response)) return false
-    return timing.durationMs === null ? item.elapsedMs === undefined && observation.observedElapsedMs === undefined : duration(item.elapsedMs) && item.elapsedMs === observation.observedElapsedMs
+    return timing.requiresElapsedMs || timing.durationMs !== null ? duration(item.elapsedMs) && item.elapsedMs > 0 && item.elapsedMs === observation.observedElapsedMs : item.elapsedMs === undefined && observation.observedElapsedMs === undefined
   }
+  if (step.event === 'interference') return keys(observation, ['event', 'response', 'observedDurationMs']) && step.unitId === null && step.responseKind === 'ordered' && observation.response?.kind === 'ordered' && !!step.responseTokens && observation.response.tokens.length === step.responseTokens.length && observation.response.tokens.every((token) => typeof token === 'string') && responseValid(observation.response) && duration(observation.observedDurationMs) && timing.durationMs !== null && observation.observedDurationMs >= timing.durationMs
   if (!['acknowledgement', 'presentation', 'study', 'hide', 'retention', 'cue'].includes(step.event)) return false
   return timing.durationMs === null ? keys(observation, ['event', 'unitId']) : keys(observation, ['event', 'unitId', 'observedDurationMs']) && duration(observation.observedDurationMs)
 }

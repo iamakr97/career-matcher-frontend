@@ -19,10 +19,14 @@ export const assessmentApi = createApi({
       query: ({ assessmentId, payload }) => ({ url: `${root}/${encodeURIComponent(assessmentId)}/submit-response`, method: 'POST', body: payload, cache: 'no-store' }),
       transformResponse: (value: unknown, _meta, arg) => unwrap(value, (data) => parseState(data, arg.assessmentId)),
     }),
+    generateReport: builder.mutation<AssessmentStateDto, { assessmentId: string }>({
+      query: ({ assessmentId }) => ({ url: `${root}/${encodeURIComponent(assessmentId)}/generate-report`, method: 'POST', cache: 'no-store' }),
+      transformResponse: (value: unknown, _meta, arg) => unwrap(value, (data) => parseState(data, arg.assessmentId)),
+    }),
     getAssessmentReport: builder.query<AssessmentReportResponseDto, { assessmentId: string }>({
       query: ({ assessmentId }) => ({ url: `${root}/${encodeURIComponent(assessmentId)}/report`, method: 'GET', cache: 'no-store' }),
       transformResponse: (value: unknown, _meta, arg) => unwrap(value, (data) => parseReport(data, arg.assessmentId)),
     }),
   }),
 })
-export const { useCreateAssessmentMutation, useLazyGetAssessmentQuery, useSubmitResponseMutation, useLazyGetAssessmentReportQuery } = assessmentApi
+export const { useCreateAssessmentMutation, useLazyGetAssessmentQuery, useSubmitResponseMutation, useGenerateReportMutation, useLazyGetAssessmentReportQuery } = assessmentApi

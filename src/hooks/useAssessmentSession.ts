@@ -3,17 +3,18 @@ import { useNavigate } from 'react-router'
 import { assessmentError, type AssessmentError } from '@/lib/assessment-errors'
 import { validChcIntent, validSubmitPayload } from '@/lib/chc-contract'
 import { equalPisaValue, validPisaIntent } from '@/lib/pisa-contract'
-import { useCreateAssessmentMutation, useLazyGetAssessmentQuery, useLazyGetAssessmentReportQuery, useSubmitResponseMutation } from '@/services/assessmentApi'
+import { useCreateAssessmentMutation, useGenerateReportMutation, useLazyGetAssessmentQuery, useLazyGetAssessmentReportQuery, useSubmitResponseMutation } from '@/services/assessmentApi'
 import type { AssessmentOperationIntent, AssessmentParticipant, AssessmentReportResponseDto, AssessmentStateDto, SubmitResponseDto } from '@/types/assessment'
 
-type Operation = 'idle' | 'loading' | 'registering' | 'submitting' | 'checking' | 'report'
+type Operation = 'idle' | 'loading' | 'registering' | 'submitting' | 'checking' | 'report' | 'generating'
 export type OperationOutcome = 'accepted' | 'reconciled' | 'rejected' | 'uncertain' | 'not_sent'
 export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number }
-const processing = (state: AssessmentStateDto) => ['awaiting_evaluation', 'finalizing_scientific_results', 'generating_report'].includes(state.phase)
-const continuationPhase = (state: AssessmentStateDto | null) => !!state && !state.currentQuestion && (processing(state) || state.phase === 'report_failed')
+const processing = (state: AssessmentStateDto) => ['awaiting_evaluation', 'generating_report'].includes(state.phase)
+const awaitingConfirmation = (state: AssessmentStateDto) => state.status === 'active' && state.phase === 'finalizing_scientific_results' && state.activeModel === null && state.currentQuestion === null && state.progress.totalModels > 0 && state.progress.completedModels === state.progress.totalModels && state.models.every((model) => model.status === 'complete' || model.status === 'incomplete') && !state.reportGenerated && state.reportId === null && state.reportStatus === null && state.reportStage === null
+const continuationPhase = (state: AssessmentStateDto | null) => !!state && !state.currentQuestion && state.phase === 'awaiting_evaluation'
 const classify = (state: AssessmentStateDto, payload: SubmitResponseDto): 'unchanged' | 'advanced' | 'processing' | 'draft' | 'same_step' => {
   if (state.stateRevision <= payload.expectedStateRevision) return 'unchanged'
-  if (!state.currentQuestion && processing(state)) return 'processing'
+  if (!state.currentQuestion && (processing(state) || awaitingConfirmation(state))) return 'processing'
   if (state.phase === 'report_ready' || state.phase === 'report_failed' || state.currentQuestion?.attemptId !== payload.attemptId || state.currentQuestion?.currentStep !== payload.step) return 'advanced'
   if (payload.operation === 'draft' && state.currentQuestion.interaction.kind === 'constructed_activity' && equalPisaValue(state.currentQuestion.interaction.draft, payload.response.output)) return 'draft'
   return 'same_step'
@@ -43,6 +44,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const [create] = useCreateAssessmentMutation()
   const [read] = useLazyGetAssessmentQuery()
   const [submit] = useSubmitResponseMutation()
+  const [generate] = useGenerateReportMutation()
   const [readReport] = useLazyGetAssessmentReportQuery()
 
   const owned = (id: string | undefined, token: number) => mounted.current && scope.current === id && generation.current === token
@@ -63,7 +65,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     if (previous && equalPisaValue(previous, next)) return true
     current.current = next
     setState(next)
-    if (next.currentQuestion || next.phase === 'report_ready') { continuation.current = null; setHasContinuation(false) }
+    if (next.currentQuestion || next.phase === 'finalizing_scientific_results' || next.phase === 'report_failed' || next.phase === 'report_ready') { continuation.current = null; setHasContinuation(false) }
     if (!previous || previous.phase !== next.phase || previous.activeModel !== next.activeModel || previous.currentQuestion?.attemptId !== next.currentQuestion?.attemptId || previous.currentQuestion?.currentStep !== next.currentQuestion?.currentStep) setPollCount(0)
     return true
   }, [assessmentId])
@@ -73,7 +75,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     const result = classify(authoritative, payload)
     trace('reconcile', payload, authoritative, result)
     if (continuationPhase(authoritative) && (payload.operation === 'submit' || payload.operation === 'interrupt')) { continuation.current = payload; setHasContinuation(true) }
-    if (result === 'processing' && source === 'post') { clearPending(payload); return 'accepted' }
+    if (result === 'processing' && (source === 'post' || awaitingConfirmation(authoritative))) { clearPending(payload); return source === 'post' ? 'accepted' : 'reconciled' }
     if (result === 'advanced' || result === 'draft') {
       clearPending(payload)
       if (source === 'get') {
@@ -258,6 +260,30 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const submitChoice = (selectedOptionId: string, issued: AssessmentOperationBinding) => submitOperation({ operation: 'submit', response: { kind: 'choice', selectedOptionId } }, issued)
   const retrySaved = async () => { if (pending.current) { trace('replay', pending.current); await send(pending.current) } }
   const retryContinuation = async () => { if (continuation.current && continuationPhase(current.current)) { trace('continuation replay', continuation.current); await send(continuation.current) } }
+  const generateReport = async () => {
+    const requestedId = assessmentId
+    const token = generation.current
+    const saved = current.current
+    if (!requestedId || !owned(requestedId, token) || !saved || pending.current || !awaitingConfirmation(saved) && !(saved.phase === 'report_failed' && saved.status === 'active' && saved.activeModel === null && saved.currentQuestion === null)) return
+    const owner = begin('generating')
+    if (!owner) return
+    setError(null)
+    try {
+      const next = await generate({ assessmentId: requestedId }).unwrap()
+      if (owned(requestedId, token) && commit(next, token) && next.phase === 'report_failed') setError({ message: 'Report preparation failed. Retry report preparation.', ambiguous: false, fields: {} })
+    } catch (cause) {
+      if (owned(requestedId, token)) {
+        const failure = assessmentError(cause)
+        if (failure.ambiguous || failure.status === 409) {
+          try {
+            const next = await read({ assessmentId: requestedId }, false).unwrap()
+            if (owned(requestedId, token)) commit(next, token)
+          } catch { /* Keep the original report request error available for retry. */ }
+        }
+        if (owned(requestedId, token)) setError(failure)
+      }
+    } finally { end(owner, requestedId, token) }
+  }
   const checkAgain = async () => { await refresh() }
-  return { state, report, error, operation, pollCount, hasPending, hasContinuation, register, refresh: checkAgain, fetchReport, submitChoice, submitOperation, retrySaved, retryContinuation }
+  return { state, report, error, operation, pollCount, hasPending, hasContinuation, register, refresh: checkAgain, fetchReport, generateReport, submitChoice, submitOperation, retrySaved, retryContinuation }
 }

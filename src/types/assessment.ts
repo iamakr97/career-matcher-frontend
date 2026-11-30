@@ -6,6 +6,7 @@ export type AssessmentProcessingPhase = 'not_started' | 'administering' | 'await
 export type AssessmentModelStatus = 'not_started' | 'active' | 'complete' | 'incomplete'
 export type AssessmentStepOperation = 'step' | 'draft' | 'submit' | 'skip' | 'interrupt'
 export type AssessmentReportStatus = 'pending' | 'processing' | 'failed' | 'ready'
+export type AssessmentReportStage = 'chapters' | 'summary' | 'render' | 'verify' | 'complete'
 export type PsychometricPresentationMode = 'text' | 'mixed' | 'visual' | 'audio' | 'interactive'
 export type PsychometricPresentationLayout = 'option_list' | 'option_cards' | 'scenario_choice' | 'image_cards' | 'image_comparison' | 'activity_workspace' | 'performance_task'
 export type PsychometricMediaType = 'image' | 'audio' | 'video' | 'svg'
@@ -38,7 +39,7 @@ export interface AssessmentPerformanceInteractionDto { kind: 'performance'; prot
 export interface AssessmentConstructedInteractionDto { kind: 'constructed_activity'; requiredOutputs: 1 | 2; editor: PisaEditor; draft: PisaResponse | null }
 export type AssessmentInteractionDto = AssessmentChoiceInteractionDto | AssessmentPerformanceInteractionDto | AssessmentConstructedInteractionDto
 export interface AssessmentQuestionDto { attemptId: string; questionId: string; model: PsychometricModel; questionText?: string; description?: string; helperText?: string; instructions?: string; presentation: AssessmentPresentationDto; interaction: AssessmentInteractionDto; currentStep: string; allowedOperations: AssessmentStepOperation[]; recoveryRequired: boolean; isAdditionalQuestion?: boolean }
-export interface AssessmentStateDto { assessmentId: string; status: AssessmentLifecycleStatus; phase: AssessmentProcessingPhase; stateRevision: number; activeModel: PsychometricModel | null; startedAt: string | null; completedAt: string | null; progress: AssessmentProgressDto; models: AssessmentModelProgressDto[]; currentQuestion: AssessmentQuestionDto | null }
+export interface AssessmentStateDto { assessmentId: string; status: AssessmentLifecycleStatus; phase: AssessmentProcessingPhase; reportGenerated: boolean; reportId: string | null; reportStatus: AssessmentReportStatus | null; reportStage: AssessmentReportStage | null; stateRevision: number; activeModel: PsychometricModel | null; startedAt: string | null; completedAt: string | null; progress: AssessmentProgressDto; models: AssessmentModelProgressDto[]; currentQuestion: AssessmentQuestionDto | null }
 export interface SubmitResponseBaseDto { attemptId: string; requestId: string; expectedStateRevision: number; step: string }
 export interface AssessmentChoiceResponse { kind: 'choice'; selectedOptionId: string }
 export interface SubmitChoiceResponseDto extends SubmitResponseBaseDto { operation: 'submit'; response: AssessmentChoiceResponse }

@@ -82,7 +82,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     }
     if (marker) {
       const question = next.currentQuestion
-      if (question?.attemptId === marker.attemptId && question.currentStep === marker.boundaryStep && next.stateRevision === marker.stateRevision) { setLocalRecovery(marker); setActivityStarted(true) }
+      if (question?.attemptId === marker.attemptId && question.currentStep === marker.boundaryStep) { setLocalRecovery(marker); setActivityStarted(true) }
       else if (question?.attemptId !== marker.attemptId || question?.currentStep !== marker.boundaryStep) {
         if (markerKey) { try { window.sessionStorage.removeItem(markerKey) } catch { /* Storage may be unavailable. */ } }
         setLocalRecovery(null)
@@ -98,10 +98,25 @@ export const useAssessmentSession = (assessmentId?: string) => {
     if (!authoritative) return 'uncertain'
     const result = classify(authoritative, payload)
     trace('reconcile', payload, authoritative, result)
+    const clearActivityMarker = () => {
+      if (!markerKey || payload.operation !== 'step' && payload.operation !== 'submit' && payload.operation !== 'interrupt') return
+      try {
+        const raw = window.sessionStorage.getItem(markerKey)
+        if (!raw) return
+        const marker: unknown = JSON.parse(raw)
+        if (record(marker) && marker.attemptId === payload.attemptId && marker.boundaryStep === payload.step && marker.stateRevision === payload.expectedStateRevision) {
+          window.sessionStorage.removeItem(markerKey)
+          setLocalRecovery(null)
+          setActivityStarted(false)
+        }
+      } catch { /* Keep recovery available if storage cannot be read. */ }
+    }
     if (continuationPhase(authoritative) && (payload.operation === 'submit' || payload.operation === 'interrupt')) { continuation.current = payload; setHasContinuation(true) }
-    if (result === 'processing' && (source === 'post' || awaitingConfirmation(authoritative))) { clearPending(payload); return source === 'post' ? 'accepted' : 'reconciled' }
+    if (result === 'processing' && (source === 'post' || awaitingConfirmation(authoritative))) { clearPending(payload); clearActivityMarker(); return source === 'post' ? 'accepted' : 'reconciled' }
+    if (result === 'same_step' && source === 'post' && payload.operation === 'step' && 'observations' in payload) { clearPending(payload); clearActivityMarker(); return 'accepted' }
     if (result === 'advanced' || result === 'draft') {
       clearPending(payload)
+      clearActivityMarker()
       if (source === 'get') {
         setError({ message: result === 'draft' ? 'The saved draft content was recovered from the current state.' : 'The assessment advanced. Check the current activity before continuing.', ambiguous: false, fields: {} })
         return 'reconciled'
@@ -278,7 +293,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     if (question.interaction.kind === 'constructed_activity' && !validPisaIntent(question, intent)) { setError({ message: 'Complete the issued activity fields before continuing.', ambiguous: false, fields: {} }); return 'rejected' }
     const common = { attemptId: issued.attemptId, requestId: crypto.randomUUID(), expectedStateRevision: issued.stateRevision, step: issued.step }
     const clonedIntent = structuredClone(intent)
-    const payload: SubmitResponseDto = 'observations' in clonedIntent ? { ...common, operation: 'step', observations: clonedIntent.observations } : { ...clonedIntent, ...common }
+    const payload: SubmitResponseDto = { ...clonedIntent, ...common }
     if (!validSubmitPayload(payload)) { setError({ message: 'The response format is invalid.', ambiguous: false, fields: {} }); return 'rejected' }
     pending.current = payload
     setHasPending(true)
@@ -286,10 +301,10 @@ export const useAssessmentSession = (assessmentId?: string) => {
   }
   const submitChoice = (selectedOptionId: string, issued: AssessmentOperationBinding) => submitOperation({ operation: 'submit', response: { kind: 'choice', selectedOptionId } }, issued)
   const inspectActivityRecovery = (): AssessmentLocalRecoveryMarker | null => localRecovery
-  const markActivityStarted = (): boolean => {
+  const markActivityStarted = (issued: AssessmentOperationBinding): boolean => {
     const accepted = current.current
     const question = accepted?.currentQuestion
-    if (!markerKey || !accepted || !question || question.interaction.kind !== 'performance' || !question.interaction.activity || question.recoveryRequired) return false
+    if (!markerKey || !accepted || !question || issued.assessmentId !== accepted.assessmentId || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== accepted.stateRevision || question.interaction.kind !== 'performance' || !question.interaction.activity || question.interaction.activity.boundaryStep !== issued.step || question.recoveryRequired || pending.current || flight.current) return false
     const marker: AssessmentLocalRecoveryMarker = { assessmentId: accepted.assessmentId, attemptId: question.attemptId, boundaryStep: question.interaction.activity.boundaryStep, stateRevision: accepted.stateRevision }
     try {
       window.sessionStorage.setItem(markerKey, JSON.stringify(marker))

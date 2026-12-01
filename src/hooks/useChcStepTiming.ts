@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 
 export const useChcStepTiming = (durationMs: number | null, enabled: boolean, onExpire: (elapsedMs: number) => void) => {
   const startedAt = useRef<number | null>(null)
@@ -30,9 +31,9 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
     const schedule = () => {
       if (stopped.current || fired.current || document.hidden) return
       if (startedAt.current === null) {
+        flushSync(() => setStarted(true))
         startedAt.current = performance.now()
         deadline.current = durationMs === null ? null : startedAt.current + durationMs
-        setStarted(true)
       }
       tick()
       if (!fired.current && deadline.current !== null) {

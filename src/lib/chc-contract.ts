@@ -23,11 +23,9 @@ const responseDomain = (items: unknown, positional: boolean, rows?: number, colu
   const tokens: string[] = items
   return new Set(tokens).size === tokens.length && (!positional || positionalDomain(tokens, rows, columns))
 }
-export const resolveChcStepTiming = (question: AssessmentQuestionDto, activeStep = question.interaction.kind === 'performance' ? question.interaction.protocol : undefined): { durationMs: number | null; requiresElapsedMs: boolean; sequential: boolean; valid: boolean } => {
-  if (question.interaction.kind !== 'performance') return { durationMs: null, requiresElapsedMs: false, sequential: false, valid: false }
-  const step = activeStep ?? question.interaction.protocol
+const resolveStepTiming = (step: AssessmentPerformanceStepDto, boundaryStep: string): { durationMs: number | null; requiresElapsedMs: boolean; sequential: boolean; valid: boolean } => {
   const requiresElapsedMs = step.event === 'response' && step.timing.requiresElapsedMs
-  const boundStep = activeStep?.stepId ?? question.currentStep
+  const boundStep = step.stepId ?? boundaryStep
   const exposure = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:exposure:([1-9]\\d*)$`).exec(boundStep)
   const gap = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:gap:([1-9]\\d*)$`).exec(boundStep)
   const sequential = step.event === 'study' && (!!exposure || !!gap)
@@ -37,15 +35,19 @@ export const resolveChcStepTiming = (question: AssessmentQuestionDto, activeStep
     const blank = !s?.studyText && !s?.studyPairs?.length && !s?.studyFacts?.length && !s?.rowA?.length && !s?.rowB?.length && !s?.media && !s?.optionGroup
     const durationMs = gap ? step.timing.interTokenGapMs : step.timing.perTokenExposureMs
     const gapMatches = (step.exposureGap === true) === Boolean(gap)
-    if (!gapMatches && import.meta.env.DEV) console.debug('[CHC step contract]', { field: 'interaction.protocol.exposureGap', currentStep: question.currentStep, expected: Boolean(gap), received: step.exposureGap })
+    if (!gapMatches && import.meta.env.DEV) console.debug('[CHC step contract]', { field: 'interaction.protocol.exposureGap', currentStep: boundStep, expected: Boolean(gap), received: step.exposureGap })
     const valid = gapMatches && blank && (gap ? count === 0 && durationMs !== null && duration(durationMs) : count === 1 && durationMs !== null && duration(durationMs) && durationMs > 0)
     return { durationMs, requiresElapsedMs, sequential, valid }
   }
-  if (step.event === 'study' && (step.exposureGap || /:(?:exposure|gap):/.test(question.currentStep) || step.taskMode === 'sequence_memory' && (step.stimulus?.tokens?.length ?? 0) > 1 && step.phase === 'study')) return { durationMs: null, requiresElapsedMs, sequential: false, valid: false }
+  if (step.event === 'study' && (step.exposureGap || /:(?:exposure|gap):/.test(boundStep) || step.taskMode === 'sequence_memory' && (step.stimulus?.tokens?.length ?? 0) > 1 && step.phase === 'study')) return { durationMs: null, requiresElapsedMs, sequential: false, valid: false }
   const durationMs = step.event === 'response' ? step.timing.responseWindowMs : step.event === 'study' ? step.timing.studyExposureMs : step.event === 'retention' ? step.timing.retentionDelayMs : step.event === 'cue' ? step.timing.ruleCueExposureMs : step.event === 'interference' ? step.timing.interferenceDurationMs : null
   const row = step.event === 'study' && (step.phase === 'study_row_A' || step.phase === 'study_row_B')
   const rowValid = !row || durationMs !== null && durationMs > 0 && (step.phase === 'study_row_A' ? !!step.stimulus?.rowA?.length && !step.stimulus.rowB?.length : !!step.stimulus?.rowB?.length && !step.stimulus.rowA?.length)
   return { durationMs, requiresElapsedMs, sequential, valid: rowValid && (durationMs === null || duration(durationMs) && (step.event !== 'response' || durationMs > 0)) && (step.event === 'response' || !step.timing.requiresElapsedMs) && (step.event !== 'response' || durationMs === null || requiresElapsedMs) }
+}
+export const resolveChcStepTiming = (question: AssessmentQuestionDto, activeStep = question.interaction.kind === 'performance' ? question.interaction.protocol : undefined): { durationMs: number | null; requiresElapsedMs: boolean; sequential: boolean; valid: boolean } => {
+  if (question.interaction.kind !== 'performance') return { durationMs: null, requiresElapsedMs: false, sequential: false, valid: false }
+  return resolveStepTiming(activeStep ?? question.interaction.protocol, question.currentStep)
 }
 
 const optionGroup = (value: unknown, media: (value: unknown) => boolean): boolean => {
@@ -192,8 +194,9 @@ const batchObservationMatches = (step: AssessmentPerformanceActivityStepDto, obs
   if (step.event === 'interference') return keys(observation, ['stepId', 'event', 'response', 'observedDurationMs']) && observation.response?.kind === 'ordered' && !!step.responseTokens && observation.response.tokens.length === step.responseTokens.length && observation.response.tokens.every((token) => typeof token === 'string' && step.responseTokens?.includes(token)) && new Set(observation.response.tokens).size === observation.response.tokens.length && duration(observation.observedDurationMs) && step.timing.interferenceDurationMs !== null && observation.observedDurationMs >= step.timing.interferenceDurationMs
   if (step.event === 'response') return keys(observation, [...optionalUnit, 'observedElapsedMs']) && observation.unitResponse === undefined && observation.response === undefined && (step.timing.requiresElapsedMs || step.timing.responseWindowMs !== null ? duration(observation.observedElapsedMs) && observation.observedElapsedMs > 0 : observation.observedElapsedMs === undefined)
   if (['study', 'retention', 'cue'].includes(step.event)) {
-    const timingKey = step.event === 'study' ? step.exposureGap ? 'interTokenGapMs' : 'studyExposureMs' : step.event === 'retention' ? 'retentionDelayMs' : 'ruleCueExposureMs'
-    const required = step.timing[timingKey] !== null
+    const timing = resolveStepTiming(step, step.stepId)
+    if (!timing.valid) return false
+    const required = timing.durationMs !== null
     return keys(observation, required ? [...optionalUnit, 'observedDurationMs'] : optionalUnit) && (required ? duration(observation.observedDurationMs) : observation.observedDurationMs === undefined)
   }
   return keys(observation, optionalUnit)

@@ -23,6 +23,7 @@ export const chcStimulusMedia = (step: AssessmentPerformanceStepDto, media: Asse
 export const chcRequiredVisualMedia = (step: AssessmentPerformanceStepDto, presentation: AssessmentPresentationDto, group: AssessmentOptionGroupDto | undefined, showOptions: boolean): AssessmentMediaDto[] => {
   const options = showOptions && group ? choiceMedia({ ...presentation, options: [group] }, group).options.flatMap(({ media }) => media.filter(visual)) : []
   const cells = showOptions ? step.stimulus?.cellMediaRows?.flat().filter(visual) ?? [] : []
-  const sample = showOptions && step.stimulus?.sampleMedia && visual(step.stimulus.sampleMedia) ? [step.stimulus.sampleMedia] : []
-  return unique([...chcStimulusMedia(step, presentation.media), ...options, ...cells, ...sample])
+  const sample = step.stimulus?.sampleMedia && visual(step.stimulus.sampleMedia) && (showOptions || ['presentation', 'study'].includes(step.event)) ? [step.stimulus.sampleMedia] : []
+  const baseline = presentation.media.filter((item) => !item.optionId && item.role === 'baseline' && visual(item))
+  return unique([...chcStimulusMedia(step, presentation.media), ...baseline, ...options, ...cells, ...sample])
 }

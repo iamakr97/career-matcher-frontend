@@ -26,6 +26,40 @@ const optional = (value: unknown): boolean => value === undefined || string(valu
 export class AssessmentContractError extends Error { constructor() { super('The assessment service returned an unexpected response.') } }
 const requireValid = (valid: boolean): void => { if (!valid) throw new AssessmentContractError() }
 const media = (value: unknown): boolean => record(value) && bounded(value.mediaId) && member(value.mediaType, mediaTypes) && member(value.role, mediaRoles) && safeMediaUrl(value.url) && optional(value.format) && optional(value.altText) && optional(value.optionId) && (value.fallback === undefined || (record(value.fallback) && member(value.fallback.mediaType, mediaTypes) && safeMediaUrl(value.fallback.url) && optional(value.fallback.format)))
+const presentation = (value: unknown): boolean => {
+  if (!record(value) || !member(value.mode, modes) || !member(value.layout, layouts) || !optional(value.title) || !Array.isArray(value.media) || !value.media.every(media) || !Array.isArray(value.options)) return false
+  const ids = new Set<string>()
+  for (const group of value.options) {
+    if (!record(group) || !bounded(group.groupId) || ids.has(group.groupId) || !optional(group.prompt) || group.layout !== undefined && !member(group.layout, layouts) || !Array.isArray(group.choices)) return false
+    ids.add(group.groupId)
+    const choices = new Set<string>()
+    for (const choice of group.choices) {
+      if (!record(choice) || !bounded(choice.optionId) || choices.has(choice.optionId) || !optional(choice.text) || !optional(choice.value) || choice.values !== undefined && (!Array.isArray(choice.values) || !choice.values.every(string)) || choice.pair !== undefined && (!Array.isArray(choice.pair) || !choice.pair.every(string)) || choice.media !== undefined && !media(choice.media)) return false
+      choices.add(choice.optionId)
+    }
+  }
+  return true
+}
+const validTiming = (value: unknown): boolean => record(value) && typeof value.requiresElapsedMs === 'boolean' && ['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => value[key] === null || Number.isFinite(value[key]) && Number(value[key]) >= 0) && (value.playbackLimit === null || Number.isSafeInteger(value.playbackLimit) && Number(value.playbackLimit) >= 1) && typeof value.allowReplay === 'boolean' && typeof value.studyVisibleDuringResponse === 'boolean'
+const validActivity = (value: unknown, currentStep: string, allowed: unknown, recovery: boolean): boolean => {
+  if (!record(value) || !bounded(value.boundaryStep) || value.boundaryStep !== currentStep || !member(value.checkpoint, ['practice', 'final']) || !record(value.introduction) || !Array.isArray(value.steps) || value.steps.length === 0 || value.steps.length > 256) return false
+  const introduction = value.introduction
+  if (!Array.isArray(introduction.media) || !introduction.media.every(media) || !validTiming(introduction.timing) || !['questionText', 'title', 'description', 'helperText', 'instructions'].every((key) => optional(introduction[key]))) return false
+  const ids = new Set<string>()
+  for (const step of value.steps) {
+    if (!record(step) || !bounded(step.stepId) || ids.has(step.stepId) || !validChcStep(step, media) || !presentation(step.presentation) || !['questionText', 'description', 'helperText', 'instructions'].every((key) => optional(step[key]))) return false
+    ids.add(step.stepId)
+  }
+  if (value.steps[0]?.stepId !== value.boundaryStep) return false
+  const requirements = value.practiceRequirements
+  if (requirements !== undefined && (!record(requirements) || !Number.isSafeInteger(requirements.maxPracticeRounds) || Number(requirements.maxPracticeRounds) < 1 || !Number.isSafeInteger(requirements.requiredCorrectInFinalRound) || Number(requirements.requiredCorrectInFinalRound) < 0 || !Number.isSafeInteger(requirements.practiceUnitCount) || Number(requirements.practiceUnitCount) < 1 || Number(requirements.requiredCorrectInFinalRound) > Number(requirements.practiceUnitCount))) return false
+  const feedback = value.practiceFeedback
+  if (feedback !== undefined && (!record(feedback) || !Number.isSafeInteger(feedback.round) || Number(feedback.round) < 1 || !Number.isSafeInteger(feedback.correct) || Number(feedback.correct) < 0 || !Number.isSafeInteger(feedback.required) || Number(feedback.required) < 0 || record(requirements) && (Number(feedback.round) > Number(requirements.maxPracticeRounds) || Number(feedback.correct) > Number(requirements.practiceUnitCount) || Number(feedback.required) > Number(requirements.practiceUnitCount)))) return false
+  if (record(requirements) && value.checkpoint === 'practice' && value.steps.filter((step) => record(step) && step.event === 'practice').length !== requirements.practiceUnitCount) return false
+  if (recovery) return Array.isArray(allowed) && allowed.length === 1 && allowed[0] === 'interrupt'
+  const expectedOperation = value.checkpoint === 'practice' ? 'step' : 'submit'
+  return Array.isArray(allowed) && allowed.includes(expectedOperation) && allowed.every((item) => item === expectedOperation || item === 'interrupt')
+}
 export const safeMediaUrl = (value: unknown): value is string => {
   if (!string(value)) return false
   try {
@@ -37,28 +71,18 @@ const question = (value: unknown): boolean => {
   if (!record(value) || !string(value.attemptId) || !/^[a-fA-F0-9]{24}$/.test(value.attemptId) || !bounded(value.questionId) || !member(value.model, models) || !bounded(value.currentStep) || typeof value.recoveryRequired !== 'boolean' || value.isAdditionalQuestion !== undefined && typeof value.isAdditionalQuestion !== 'boolean' || !Array.isArray(value.allowedOperations) || !value.allowedOperations.every((item) => member(item, operations)) || ![value.questionText, value.description, value.helperText, value.instructions].every(optional)) return false
   const p = value.presentation
   const i = value.interaction
-  if (!record(p) || !member(p.mode, modes) || !member(p.layout, layouts) || !optional(p.title) || !Array.isArray(p.media) || !p.media.every(media) || !Array.isArray(p.options) || !record(i)) return false
+  if (!presentation(p) || !record(i)) return false
   if (i.kind === 'choice') {
     if (!member(i.responseFamily, families) || !bounded(i.optionGroupId) || !member(i.selectionMode, ['single', 'multiple'])) return false
   } else if (i.kind === 'performance') {
-    if (value.model !== 'chc' || !validChcStep(i.protocol, media)) return false
+    if (value.model !== 'chc' || !validChcStep(i.protocol, media) || i.activity !== undefined && !validActivity(i.activity, value.currentStep, value.allowedOperations, value.recoveryRequired)) return false
   } else if (i.kind === 'constructed_activity') {
     if (value.model !== 'pisa_creative_thinking' || (i.requiredOutputs !== 1 && i.requiredOutputs !== 2) || !validPisaEditor(i.editor) || !(i.draft === null || validPisaOutput(i.draft, i.editor))) return false
     const paired = ['meaning_roles_3part_v1', 'paired_visual_layout_v1', 'paired_space_plan_locked_v1', 'causal_pair_v1'].includes(i.editor.variant)
     if (i.requiredOutputs !== (paired ? 2 : 1) || !['media', 'practice', 'editor'].includes(value.currentStep) || !value.allowedOperations.every((item) => value.recoveryRequired ? item === 'interrupt' : value.currentStep === 'editor' ? ['draft', 'submit', 'interrupt'].includes(item) : ['step', 'interrupt'].includes(item))) return false
     if ('pieceAssets' in i.editor && i.editor.pieceAssets?.some((asset) => !safeMediaUrl(asset.url)) || 'baselineTemplateUrl' in i.editor && i.editor.baselineTemplateUrl !== undefined && !safeMediaUrl(i.editor.baselineTemplateUrl)) return false
   } else return false
-  const ids = new Set<string>()
-  for (const group of p.options) {
-    if (!record(group) || !bounded(group.groupId) || ids.has(group.groupId) || !optional(group.prompt) || (group.layout !== undefined && !member(group.layout, layouts)) || !Array.isArray(group.choices)) return false
-    ids.add(group.groupId)
-    const optionIds = new Set<string>()
-    for (const option of group.choices) {
-      if (!record(option) || !bounded(option.optionId) || optionIds.has(option.optionId) || !optional(option.text) || !optional(option.value) || (option.values !== undefined && (!Array.isArray(option.values) || !option.values.every(string))) || (option.pair !== undefined && (!Array.isArray(option.pair) || !option.pair.every(string))) || (option.media !== undefined && !media(option.media))) return false
-      optionIds.add(option.optionId)
-    }
-  }
-  return i.kind !== 'choice' || p.options.filter((group) => group.groupId === i.optionGroupId).length === 1
+  return i.kind !== 'choice' || record(p) && Array.isArray(p.options) && p.options.filter((group) => record(group) && group.groupId === i.optionGroupId).length === 1
 }
 const validModelProgress = (value: unknown): boolean => {
   if (!record(value) || !member(value.model, models) || !nonempty(value.name) ||

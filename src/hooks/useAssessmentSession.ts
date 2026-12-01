@@ -7,8 +7,10 @@ import { useCreateAssessmentMutation, useGenerateReportMutation, useLazyGetAsses
 import type { AssessmentOperationIntent, AssessmentParticipant, AssessmentReportResponseDto, AssessmentStateDto, SubmitResponseDto } from '@/types/assessment'
 
 type Operation = 'idle' | 'loading' | 'registering' | 'submitting' | 'checking' | 'report' | 'generating'
+const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 export type OperationOutcome = 'accepted' | 'reconciled' | 'rejected' | 'uncertain' | 'not_sent'
 export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number }
+export interface AssessmentLocalRecoveryMarker { assessmentId: string; attemptId: string; boundaryStep: string; stateRevision: number }
 const processing = (state: AssessmentStateDto) => ['awaiting_evaluation', 'generating_report'].includes(state.phase)
 const awaitingConfirmation = (state: AssessmentStateDto) => state.status === 'active' && state.phase === 'finalizing_scientific_results' && state.activeModel === null && state.currentQuestion === null && state.progress.totalModels > 0 && state.progress.completedModels === state.progress.totalModels && state.models.every((model) => model.status === 'complete' || model.status === 'incomplete') && !state.reportGenerated && state.reportId === null && state.reportStatus === null && state.reportStage === null
 const continuationPhase = (state: AssessmentStateDto | null) => !!state && !state.currentQuestion && state.phase === 'awaiting_evaluation'
@@ -32,6 +34,8 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const [pollCount, setPollCount] = useState(0)
   const [hasPending, setHasPending] = useState(false)
   const [hasContinuation, setHasContinuation] = useState(false)
+  const [localRecovery, setLocalRecovery] = useState<AssessmentLocalRecoveryMarker | null>(null)
+  const [activityStarted, setActivityStarted] = useState(false)
   const [pageVisible, setPageVisible] = useState(() => !document.hidden)
   const current = useRef<AssessmentStateDto | null>(null)
   const pending = useRef<SubmitResponseDto | null>(null)
@@ -41,6 +45,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const scope = useRef(assessmentId)
   const generation = useRef(0)
   const reportRequested = useRef(false)
+  const markerKey = assessmentId ? `career-matcher:assessment:${assessmentId}:started` : null
   const [create] = useCreateAssessmentMutation()
   const [read] = useLazyGetAssessmentQuery()
   const [submit] = useSubmitResponseMutation()
@@ -65,10 +70,29 @@ export const useAssessmentSession = (assessmentId?: string) => {
     if (previous && equalPisaValue(previous, next)) return true
     current.current = next
     setState(next)
+    let marker: AssessmentLocalRecoveryMarker | null = null
+    if (markerKey) {
+      try {
+        const raw = window.sessionStorage.getItem(markerKey)
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw)
+          if (record(parsed) && parsed.assessmentId === assessmentId && typeof parsed.attemptId === 'string' && typeof parsed.boundaryStep === 'string' && typeof parsed.stateRevision === 'number' && Number.isSafeInteger(parsed.stateRevision)) marker = { assessmentId, attemptId: parsed.attemptId, boundaryStep: parsed.boundaryStep, stateRevision: parsed.stateRevision }
+        }
+      } catch { marker = null }
+    }
+    if (marker) {
+      const question = next.currentQuestion
+      if (question?.attemptId === marker.attemptId && question.currentStep === marker.boundaryStep && next.stateRevision === marker.stateRevision) { setLocalRecovery(marker); setActivityStarted(true) }
+      else if (question?.attemptId !== marker.attemptId || question?.currentStep !== marker.boundaryStep) {
+        if (markerKey) { try { window.sessionStorage.removeItem(markerKey) } catch { /* Storage may be unavailable. */ } }
+        setLocalRecovery(null)
+        setActivityStarted(false)
+      }
+    }
     if (next.currentQuestion || next.phase === 'finalizing_scientific_results' || next.phase === 'report_failed' || next.phase === 'report_ready') { continuation.current = null; setHasContinuation(false) }
     if (!previous || previous.phase !== next.phase || previous.activeModel !== next.activeModel || previous.currentQuestion?.attemptId !== next.currentQuestion?.attemptId || previous.currentQuestion?.currentStep !== next.currentQuestion?.currentStep) setPollCount(0)
     return true
-  }, [assessmentId])
+  }, [assessmentId, markerKey])
   const reconcile = (payload: SubmitResponseDto, source: 'post' | 'get'): OperationOutcome => {
     const authoritative = current.current
     if (!authoritative) return 'uncertain'
@@ -148,6 +172,8 @@ export const useAssessmentSession = (assessmentId?: string) => {
       setPollCount(0)
       setHasPending(false)
       setHasContinuation(false)
+    setLocalRecovery(null)
+    setActivityStarted(false)
       if (assessmentId) void refresh(true)
     })
     return () => { generation.current += 1; mounted.current = false; scope.current = undefined }
@@ -178,7 +204,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     if (!owner) return
     try {
       const next = await create({ participant }).unwrap()
-      if (owned(requestedId, token)) navigate(`/assessment/${encodeURIComponent(next.assessmentId)}`)
+      if (owned(requestedId, token)) navigate(`/assessment/${encodeURIComponent(next.assessmentId)}`, { state: { assessmentIntroduction: true } })
     } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
     finally { end(owner, requestedId, token) }
   }
@@ -251,13 +277,27 @@ export const useAssessmentSession = (assessmentId?: string) => {
     if (question.interaction.kind === 'performance' && !validChcIntent(question, intent)) { setError({ message: 'This response does not match the issued performance step.', ambiguous: false, fields: {} }); return 'rejected' }
     if (question.interaction.kind === 'constructed_activity' && !validPisaIntent(question, intent)) { setError({ message: 'Complete the issued activity fields before continuing.', ambiguous: false, fields: {} }); return 'rejected' }
     const common = { attemptId: issued.attemptId, requestId: crypto.randomUUID(), expectedStateRevision: issued.stateRevision, step: issued.step }
-    const payload: SubmitResponseDto = { ...structuredClone(intent), ...common }
+    const clonedIntent = structuredClone(intent)
+    const payload: SubmitResponseDto = 'observations' in clonedIntent ? { ...common, operation: 'step', observations: clonedIntent.observations } : { ...clonedIntent, ...common }
     if (!validSubmitPayload(payload)) { setError({ message: 'The response format is invalid.', ambiguous: false, fields: {} }); return 'rejected' }
     pending.current = payload
     setHasPending(true)
     return send(payload)
   }
   const submitChoice = (selectedOptionId: string, issued: AssessmentOperationBinding) => submitOperation({ operation: 'submit', response: { kind: 'choice', selectedOptionId } }, issued)
+  const inspectActivityRecovery = (): AssessmentLocalRecoveryMarker | null => localRecovery
+  const markActivityStarted = (): boolean => {
+    const accepted = current.current
+    const question = accepted?.currentQuestion
+    if (!markerKey || !accepted || !question || question.interaction.kind !== 'performance' || !question.interaction.activity || question.recoveryRequired) return false
+    const marker: AssessmentLocalRecoveryMarker = { assessmentId: accepted.assessmentId, attemptId: question.attemptId, boundaryStep: question.interaction.activity.boundaryStep, stateRevision: accepted.stateRevision }
+    try {
+      window.sessionStorage.setItem(markerKey, JSON.stringify(marker))
+      setLocalRecovery(null)
+      setActivityStarted(true)
+      return true
+    } catch { return false }
+  }
   const retrySaved = async () => { if (pending.current) { trace('replay', pending.current); await send(pending.current) } }
   const retryContinuation = async () => { if (continuation.current && continuationPhase(current.current)) { trace('continuation replay', continuation.current); await send(continuation.current) } }
   const generateReport = async () => {
@@ -285,5 +325,5 @@ export const useAssessmentSession = (assessmentId?: string) => {
     } finally { end(owner, requestedId, token) }
   }
   const checkAgain = async () => { await refresh() }
-  return { state, report, error, operation, pollCount, hasPending, hasContinuation, register, refresh: checkAgain, fetchReport, generateReport, submitChoice, submitOperation, retrySaved, retryContinuation }
+  return { state, report, error, operation, pollCount, hasPending, hasContinuation, localRecoveryRequired: !!localRecovery, activityStarted, inspectActivityRecovery, markActivityStarted, register, refresh: checkAgain, fetchReport, generateReport, submitChoice, submitOperation, retrySaved, retryContinuation }
 }

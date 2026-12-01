@@ -20,13 +20,13 @@ export const choiceMedia = (presentation: AssessmentPresentationDto, group: Asse
   return { options, stimulus, orphaned }
 }
 
-export const choicePresentationKind = (question: AssessmentQuestionDto, group: AssessmentOptionGroupDto): 'riasec_rating' | 'riasec_cards' | 'agreement' | 'vertical' => {
-  const { options } = choiceMedia(question.presentation, group)
+export const choicePresentationKind = (question: AssessmentQuestionDto, group: AssessmentOptionGroupDto): 'scale' | 'cards' | 'comparison' | 'list' => {
   const layout = group.layout ?? question.presentation.layout
   const interaction = question.interaction
-  if (interaction.kind !== 'choice') return 'vertical'
-  if (question.model === 'riasec' && interaction.responseFamily === 'single_select' && layout === 'option_list' && options.length === 5 && options.every(({ media }) => media.some((item) => item.role === 'option_icon'))) return 'riasec_rating'
-  if (question.model === 'riasec' && interaction.responseFamily === 'single_select' && layout === 'option_cards' && options.length === 4 && options.every(({ media }) => media.some((item) => item.role === 'option_image'))) return 'riasec_cards'
-  if (question.model === 'oecd_sses' && interaction.responseFamily === 'agreement' && options.length === 5 && options.every(({ choice }, index) => (choice.text ?? choice.value ?? '').trim().toLowerCase() === ['strongly disagree', 'disagree', 'neither agree nor disagree', 'agree', 'strongly agree'][index])) return 'agreement'
-  return 'vertical'
+  if (interaction.kind !== 'choice') return 'list'
+  if (layout === 'option_cards' || layout === 'image_cards') return 'cards'
+  if (layout === 'image_comparison' || interaction.responseFamily === 'picture_comparison') return 'comparison'
+  if (['agreement', 'frequency', 'feeling_intensity', 'functioning_degree', 'future_expectation', 'NEEDS_5', 'REASONS_4', 'confidence_5', 'expectation_5', 'intention_5', 'barrier_impact'].includes(interaction.responseFamily) && group.choices.length > 1) return 'scale'
+  if (layout === 'option_list' && choiceMedia(question.presentation, group).options.every(({ media }) => media.some((item) => item.role === 'option_icon'))) return 'scale'
+  return 'list'
 }

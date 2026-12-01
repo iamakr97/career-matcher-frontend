@@ -17,12 +17,12 @@ export const RegistrationForm = ({ busy, fields, onSubmit }: Props) => {
     setErrors(next)
     if (Object.keys(next).length === 0) onSubmit(participant)
   }
-  return <section className="mx-auto mt-12 w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-    <h1 className="text-2xl font-semibold tracking-tight">Start Assessment</h1>
+  return <section className="mx-auto mt-4 w-full max-w-lg rounded-2xl border border-[#e2e8f0] bg-white p-6 shadow-sm sm:mt-8 sm:p-9">
+    <p className="text-xs font-semibold uppercase tracking-wider text-[#2563eb]">Welcome to Monastree</p><h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#0f172a]">Start your assessment</h1><p className="mt-3 text-sm leading-6 text-[#64748b]">Enter your name and email to begin. Keep your assessment page address so you can return later.</p>
     <form className="mt-6 grid gap-5" onSubmit={submit} noValidate>
-      <label className="grid gap-1.5 text-sm font-medium">Name<input autoComplete="name" required maxLength={150} value={name} onChange={(event) => setName(event.target.value)} aria-invalid={!!(errors.name || fields.name)} className="h-11 rounded-lg border border-slate-300 px-3 outline-none focus-visible:ring-2 focus-visible:ring-teal-700" />{(errors.name || fields.name) && <span className="text-xs text-destructive">{errors.name || fields.name}</span>}</label>
-      <label className="grid gap-1.5 text-sm font-medium">Email<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} aria-invalid={!!(errors.email || fields.email)} className="h-11 rounded-lg border border-slate-300 px-3 outline-none focus-visible:ring-2 focus-visible:ring-teal-700" />{(errors.email || fields.email) && <span className="text-xs text-destructive">{errors.email || fields.email}</span>}</label>
-      <Button type="submit" disabled={busy} className="min-h-11 bg-teal-900 hover:bg-teal-800">{busy ? 'Starting…' : 'Start Assessment'}</Button>
+      <label className="grid gap-1.5 text-sm font-medium">Name<input autoComplete="name" required maxLength={150} value={name} onChange={(event) => setName(event.target.value)} aria-invalid={!!(errors.name || fields.name)} className="h-11 rounded-lg border border-[#cbd5e1] px-3 outline-none focus-visible:ring-2 focus-visible:ring-[#93c5fd]" />{(errors.name || fields.name) && <span className="text-xs text-destructive">{errors.name || fields.name}</span>}</label>
+      <label className="grid gap-1.5 text-sm font-medium">Email<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} aria-invalid={!!(errors.email || fields.email)} className="h-11 rounded-lg border border-[#cbd5e1] px-3 outline-none focus-visible:ring-2 focus-visible:ring-[#93c5fd]" />{(errors.email || fields.email) && <span className="text-xs text-destructive">{errors.email || fields.email}</span>}</label>
+      <Button type="submit" disabled={busy} className="min-h-11 bg-[#2563eb] hover:bg-[#1d4ed8]">{busy ? 'Starting…' : 'Start Assessment'}</Button>
     </form>
   </section>
 }

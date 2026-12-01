@@ -1,4 +1,4 @@
-import type { AssessmentOperationIntent, AssessmentPerformanceStepDto, AssessmentQuestionDto, ChcObservationInputDto, ChcTaskResponse, SubmitResponseDto } from '@/types/assessment'
+import type { AssessmentOperationIntent, AssessmentPerformanceActivityStepDto, AssessmentPerformanceStepDto, AssessmentQuestionDto, ChcBatchObservationDto, ChcObservationInputDto, ChcTaskResponse, SubmitResponseDto } from '@/types/assessment'
 import { validCreativeObservation, validPisaResponseShape } from '@/lib/pisa-contract'
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -23,12 +23,13 @@ const responseDomain = (items: unknown, positional: boolean, rows?: number, colu
   const tokens: string[] = items
   return new Set(tokens).size === tokens.length && (!positional || positionalDomain(tokens, rows, columns))
 }
-export const resolveChcStepTiming = (question: AssessmentQuestionDto): { durationMs: number | null; requiresElapsedMs: boolean; sequential: boolean; valid: boolean } => {
+export const resolveChcStepTiming = (question: AssessmentQuestionDto, activeStep = question.interaction.kind === 'performance' ? question.interaction.protocol : undefined): { durationMs: number | null; requiresElapsedMs: boolean; sequential: boolean; valid: boolean } => {
   if (question.interaction.kind !== 'performance') return { durationMs: null, requiresElapsedMs: false, sequential: false, valid: false }
-  const step = question.interaction.protocol
+  const step = activeStep ?? question.interaction.protocol
   const requiresElapsedMs = step.event === 'response' && step.timing.requiresElapsedMs
-  const exposure = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:exposure:([1-9]\\d*)$`).exec(question.currentStep)
-  const gap = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:gap:([1-9]\\d*)$`).exec(question.currentStep)
+  const boundStep = activeStep?.stepId ?? question.currentStep
+  const exposure = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:exposure:([1-9]\\d*)$`).exec(boundStep)
+  const gap = new RegExp(`^${step.phase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:gap:([1-9]\\d*)$`).exec(boundStep)
   const sequential = step.event === 'study' && (!!exposure || !!gap)
   if (step.event === 'study' && (exposure || gap)) {
     const s = step.stimulus
@@ -41,7 +42,7 @@ export const resolveChcStepTiming = (question: AssessmentQuestionDto): { duratio
     return { durationMs, requiresElapsedMs, sequential, valid }
   }
   if (step.event === 'study' && (step.exposureGap || /:(?:exposure|gap):/.test(question.currentStep) || step.taskMode === 'sequence_memory' && (step.stimulus?.tokens?.length ?? 0) > 1 && step.phase === 'study')) return { durationMs: null, requiresElapsedMs, sequential: false, valid: false }
-  const durationMs = step.event === 'response' ? step.timing.responseWindowMs : step.event === 'study' ? step.timing.studyExposureMs : step.event === 'retention' ? step.timing.retentionDelayMs : step.event === 'cue' ? step.timing.ruleCueExposureMs : step.event === 'interference' ? step.timing.interferenceDurationMs : step.event === 'hide' ? step.timing.interUnitGapMs : null
+  const durationMs = step.event === 'response' ? step.timing.responseWindowMs : step.event === 'study' ? step.timing.studyExposureMs : step.event === 'retention' ? step.timing.retentionDelayMs : step.event === 'cue' ? step.timing.ruleCueExposureMs : step.event === 'interference' ? step.timing.interferenceDurationMs : null
   const row = step.event === 'study' && (step.phase === 'study_row_A' || step.phase === 'study_row_B')
   const rowValid = !row || durationMs !== null && durationMs > 0 && (step.phase === 'study_row_A' ? !!step.stimulus?.rowA?.length && !step.stimulus.rowB?.length : !!step.stimulus?.rowB?.length && !step.stimulus.rowA?.length)
   return { durationMs, requiresElapsedMs, sequential, valid: rowValid && (durationMs === null || duration(durationMs) && (step.event !== 'response' || durationMs > 0)) && (step.event === 'response' || !step.timing.requiresElapsedMs) && (step.event !== 'response' || durationMs === null || requiresElapsedMs) }
@@ -62,11 +63,24 @@ export const validChcStep = (value: unknown, media: (value: unknown) => boolean)
     const invalidTextArray = ['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].find((key) => s[key] !== undefined && !list(s[key], text))
     if (invalidTextArray) console.debug('[CHC response contract]', { field: `interaction.protocol.stimulus.${invalidTextArray}`, reason: 'Expected an array of at most 256 strings, each at most 4096 characters.' })
   }
-  if (s !== undefined && (!record(s) || !['text', 'cue', 'current', 'sample', 'candidate', 'studyText'].every((key) => optional(s[key], text)) || !optional(s.currentEvent, (event) => record(event) && text(event.channel) && text(event.token)) || !['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].every((key) => optional(s[key], (items) => list(items, text))) || !optional(s.numberTokens, (items) => list(items, (item) => typeof item === 'number' && Number.isFinite(item))) || !optional(s.gridRows, (item) => integer(item, 1)) || !optional(s.gridColumns, (item) => integer(item, 1)) || (s.gridRows !== undefined && s.gridColumns !== undefined && (Number(s.gridRows) * Number(s.gridColumns) > 256 || (Array.isArray(s.cells) && s.cells.length > Number(s.gridRows) * Number(s.gridColumns)))) || !optional(s.studyPairs, (items) => list(items, (pair) => record(pair) && id(pair.cue) && optional(pair.target, text) && optional(pair.targetSequence, (tokens) => list(tokens, text)) && optional(pair.context, text))) || !optional(s.studyFacts, (items) => list(items, (fact) => record(fact) && ['text', 'signal', 'object', 'destination', 'event', 'location'].every((key) => optional(fact[key], text)))) || !optional(s.optionGroup, (group) => optionGroup(group, media)) || !optional(s.media, media))) return false
+  if (s !== undefined && (!record(s) || !['text', 'cue', 'position', 'current', 'sample', 'candidate', 'studyText'].every((key) => optional(s[key], text)) || !optional(s.currentEvent, (event) => record(event) && text(event.channel) && text(event.token)) || !['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].every((key) => optional(s[key], (items) => list(items, text))) || !optional(s.numberTokens, (items) => list(items, (item) => typeof item === 'number' && Number.isFinite(item))) || !optional(s.gridRows, (item) => integer(item, 1)) || !optional(s.gridColumns, (item) => integer(item, 1)) || (s.gridRows !== undefined && s.gridColumns !== undefined && (Number(s.gridRows) * Number(s.gridColumns) > 256 || (Array.isArray(s.cells) && s.cells.length > Number(s.gridRows) * Number(s.gridColumns)))) || !optional(s.cellMediaRows, (rows) => list(rows, (row) => list(row, media))) || !optional(s.tokenMedia, media) || !optional(s.sampleMedia, media) || !optional(s.studyPairs, (items) => list(items, (pair) => record(pair) && id(pair.cue) && optional(pair.target, text) && optional(pair.targetSequence, (tokens) => list(tokens, text)) && optional(pair.context, text))) || !optional(s.studyFacts, (items) => list(items, (fact) => record(fact) && ['text', 'signal', 'object', 'destination', 'event', 'location'].every((key) => optional(fact[key], text)))) || !optional(s.optionGroup, (group) => optionGroup(group, media)) || !optional(s.media, media))) return false
   const validTokens = optional(value.responseTokens, (items) => responseDomain(items, value.questionType === 'ordered_position_sequence' && value.responseKind === 'ordered', record(s) && typeof s.gridRows === 'number' ? s.gridRows : undefined, record(s) && typeof s.gridColumns === 'number' ? s.gridColumns : undefined))
   if (!validTokens && import.meta.env.DEV) console.debug('[CHC response contract]', { field: 'interaction.protocol.responseTokens', reason: 'Expected unique, non-empty response tokens within the issued position domain.' })
-  return validTokens && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
+  return validTokens && optional(value.stepId, id) && optional(value.requiredResponseLength, (item) => integer(item, 1) && item <= 256) && optional(value.practiceCorrectOptionId, id) && (value.practiceCorrectOptionId === undefined || value.event === 'practice') && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
 }
+
+const validBatchObservation = (value: unknown): value is ChcBatchObservationDto => record(value) && id(value.stepId) && validChcObservation(Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'stepId')))
+const validBatchObservations = (value: unknown): value is ChcBatchObservationDto[] => list(value, validBatchObservation, 256) && value.length > 0 && new Set(value.map((item) => record(item) ? item.stepId : null)).size === value.length
+const validBatchMedia = (value: unknown): boolean => {
+  if (!record(value) || !id(value.mediaId) || !oneOf(value.mediaType, ['image', 'audio', 'video', 'svg']) || !oneOf(value.role, ['supporting', 'stimulus', 'option_icon', 'option_image', 'option', 'palette', 'baseline']) || !text(value.url) || !optional(value.format, text) || !optional(value.altText, text) || !optional(value.optionId, id)) return false
+  const validUrl = (source: unknown): boolean => {
+    if (typeof source !== 'string') return false
+    try { const url = new URL(source); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && (typeof window === 'undefined' || window.location.protocol !== 'https:' || url.protocol === 'https:') } catch { return false }
+  }
+  if (!validUrl(value.url)) return false
+  return value.fallback === undefined || record(value.fallback) && oneOf(value.fallback.mediaType, ['image', 'audio', 'video', 'svg']) && validUrl(value.fallback.url) && optional(value.fallback.format, text)
+}
+const validBatchSteps = (steps: unknown): steps is AssessmentPerformanceActivityStepDto[] => Array.isArray(steps) && steps.length > 0 && steps.length <= 256 && steps.every((value) => record(value) && id(value.stepId) && validChcStep(value, validBatchMedia) && record(value.presentation) && Array.isArray(value.presentation.media) && value.presentation.media.every(validBatchMedia) && Array.isArray(value.presentation.options) && value.presentation.options.every((item: unknown) => optionGroup(item, validBatchMedia)) && ['questionText', 'description', 'helperText', 'instructions'].every((key) => optional(value[key], text)))
 
 export const validChcTaskResponse = (value: unknown): value is ChcTaskResponse => {
   if (!record(value)) return false
@@ -91,20 +105,30 @@ export const validChcObservation = (value: unknown): value is ChcObservationInpu
 export const validSubmitPayload = (value: unknown): value is SubmitResponseDto => {
   if (!record(value) || typeof value.attemptId !== 'string' || !/^[a-fA-F0-9]{24}$/.test(value.attemptId) || !id(value.requestId) || [...value.requestId].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || !integer(value.expectedStateRevision) || !id(value.step)) return false
   try { if (new TextEncoder().encode(JSON.stringify(value)).length > 1024 * 1024) return false } catch { return false }
-  if (value.operation === 'step') return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'observation']) && (validChcObservation(value.observation) || validCreativeObservation(value.observation))
+  if (value.operation === 'step') return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'observation', 'observations']) && (value.observations !== undefined ? !('observation' in value) && validBatchObservations(value.observations) : validChcObservation(value.observation) || validCreativeObservation(value.observation))
   if (value.operation === 'draft') return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'response', 'observation']) && record(value.response) && keys(value.response, ['kind', 'output']) && value.response.kind === 'constructed_activity' && validPisaResponseShape(value.response.output) && (value.observation === undefined || validCreativeObservation(value.observation))
   if (value.operation === 'skip') return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'reason']) && id(value.reason) && value.reason.length <= 256
   if (value.operation === 'interrupt') return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'reason', 'observation']) && id(value.reason) && value.reason.length <= 256 && optional(value.observation, (item) => validChcObservation(item) || validCreativeObservation(item))
   if (value.operation !== 'submit' || !record(value.response)) return false
   if (value.response.kind === 'choice') return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'response']) && keys(value.response, ['kind', 'selectedOptionId']) && id(value.response.selectedOptionId)
   if (value.response.kind === 'constructed_activity') return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'response', 'observation']) && keys(value.response, ['kind', 'output']) && validPisaResponseShape(value.response.output) && (value.observation === undefined || validCreativeObservation(value.observation))
-  return keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'response', 'observation']) && value.response.kind === 'performance' && keys(value.response, ['kind', 'response']) && validChcTaskResponse(value.response.response) && optional(value.observation, validChcObservation)
+  if (value.response.kind !== 'performance' || !keys(value.response, ['kind', 'response']) || !validChcTaskResponse(value.response.response)) return false
+  return value.observations !== undefined ? keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'response', 'observations']) && !('observation' in value) && validBatchObservations(value.observations) : keys(value, ['attemptId', 'requestId', 'expectedStateRevision', 'step', 'operation', 'response', 'observation']) && optional(value.observation, validChcObservation)
 }
 
 export const validChcIntent = (question: AssessmentQuestionDto, intent: AssessmentOperationIntent): boolean => {
   if (question.interaction.kind !== 'performance') return false
   const step = question.interaction.protocol
   if (!question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') return false
+  const activity = question.interaction.activity
+  if (activity) {
+    if (!validBatchSteps(activity.steps) || activity.boundaryStep !== question.currentStep || activity.steps[0]?.stepId !== activity.boundaryStep) return false
+    if (intent.operation === 'interrupt') return id(intent.reason) && (intent.observation === undefined || validChcObservation(intent.observation))
+    if (intent.operation === 'step' && 'observations' in intent) return activity.checkpoint === 'practice' && question.allowedOperations.includes('step') && intent.observations.length === activity.steps.length && intent.observations.every((observation, index) => validBatchObservation(observation) && observation.stepId === activity.steps[index]?.stepId && batchObservationMatches(activity.steps[index], observation))
+    if (intent.operation === 'submit' && 'observations' in intent) return activity.checkpoint === 'final' && intent.response.kind === 'performance' && question.allowedOperations.includes('submit') && intent.observations.length === activity.steps.length && intent.observations.every((observation, index) => validBatchObservation(observation) && observation.stepId === activity.steps[index]?.stepId && batchObservationMatches(activity.steps[index], observation)) && validBatchResponse(activity.steps, intent.response.response, intent.observations)
+    return false
+  }
+  if ('observations' in intent) return false
   if (intent.operation === 'interrupt') return id(intent.reason) && intent.observation !== undefined && validChcObservation(intent.observation) && intent.observation.event === 'interruption' && keys(intent.observation, ['event', 'unitId', 'observedElapsedMs']) && intent.observation.unitId === (step.unitId ?? undefined)
   if (intent.operation === 'skip') return id(intent.reason)
   const timing = resolveChcStepTiming(question)
@@ -157,4 +181,54 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
   if (step.event === 'interference') return keys(observation, ['event', 'response', 'observedDurationMs']) && step.unitId === null && step.responseKind === 'ordered' && observation.response?.kind === 'ordered' && !!step.responseTokens && observation.response.tokens.length === step.responseTokens.length && observation.response.tokens.every((token) => typeof token === 'string') && responseValid(observation.response) && duration(observation.observedDurationMs) && timing.durationMs !== null && observation.observedDurationMs >= timing.durationMs
   if (!['acknowledgement', 'presentation', 'study', 'hide', 'retention', 'cue'].includes(step.event)) return false
   return timing.durationMs === null ? keys(observation, ['event', 'unitId']) : keys(observation, ['event', 'unitId', 'observedDurationMs']) && duration(observation.observedDurationMs)
+}
+
+const batchObservationMatches = (step: AssessmentPerformanceActivityStepDto, observation: ChcBatchObservationDto): boolean => {
+  if (step.event !== observation.event || observation.unitId !== (step.unitId ?? undefined)) return false
+  const optionalUnit = step.unitId === null ? ['stepId', 'event'] : ['stepId', 'event', 'unitId']
+  if (step.event === 'practice') return keys(observation, ['stepId', 'event', 'unitId', 'practiceRound', 'unitResponse']) && !!step.unitId && step.practiceRound !== undefined && observation.practiceRound === step.practiceRound && !!observation.unitResponse && observation.unitResponse.unitId === step.unitId && observation.unitResponse.state === 'submitted' && observation.unitResponse.response?.kind === 'option' && batchResponseValid(step, observation.unitResponse.response)
+  if (step.event === 'response' && step.unitId) return keys(observation, ['stepId', 'event', 'unitId', 'unitResponse', 'observedElapsedMs']) && !!observation.unitResponse && observation.unitResponse.unitId === step.unitId && observation.response === undefined && (observation.unitResponse.state === 'omitted' ? step.omissionAllowed === true && observation.unitResponse.response === undefined : observation.unitResponse.state === 'submitted' && observation.unitResponse.response?.kind === step.responseKind && !!observation.unitResponse.response && batchResponseValid(step, observation.unitResponse.response)) && (step.timing.requiresElapsedMs || step.timing.responseWindowMs !== null ? duration(observation.observedElapsedMs) && observation.observedElapsedMs > 0 && observation.unitResponse.elapsedMs === observation.observedElapsedMs : observation.observedElapsedMs === undefined && observation.unitResponse.elapsedMs === undefined)
+  if (step.event === 'playback') return keys(observation, ['stepId', 'event', ...(step.unitId === null ? [] : ['unitId']), 'playbackCount', 'observedDurationMs']) && observation.playbackCount === 1 && duration(observation.observedDurationMs) && observation.observedDurationMs > 0
+  if (step.event === 'interference') return keys(observation, ['stepId', 'event', 'response', 'observedDurationMs']) && observation.response?.kind === 'ordered' && !!step.responseTokens && observation.response.tokens.length === step.responseTokens.length && observation.response.tokens.every((token) => typeof token === 'string' && step.responseTokens?.includes(token)) && new Set(observation.response.tokens).size === observation.response.tokens.length && duration(observation.observedDurationMs) && step.timing.interferenceDurationMs !== null && observation.observedDurationMs >= step.timing.interferenceDurationMs
+  if (step.event === 'response') return keys(observation, [...optionalUnit, 'observedElapsedMs']) && observation.unitResponse === undefined && observation.response === undefined && (step.timing.requiresElapsedMs || step.timing.responseWindowMs !== null ? duration(observation.observedElapsedMs) && observation.observedElapsedMs > 0 : observation.observedElapsedMs === undefined)
+  if (['study', 'retention', 'cue'].includes(step.event)) {
+    const timingKey = step.event === 'study' ? step.exposureGap ? 'interTokenGapMs' : 'studyExposureMs' : step.event === 'retention' ? 'retentionDelayMs' : 'ruleCueExposureMs'
+    const required = step.timing[timingKey] !== null
+    return keys(observation, required ? [...optionalUnit, 'observedDurationMs'] : optionalUnit) && (required ? duration(observation.observedDurationMs) : observation.observedDurationMs === undefined)
+  }
+  return keys(observation, optionalUnit)
+}
+
+const batchResponseValid = (step: AssessmentPerformanceActivityStepDto, response: unknown): boolean => {
+  if (!record(response)) return false
+  const group = step.stimulus?.optionGroup ?? (step.optionGroupId ? step.presentation.options.find((item) => item.groupId === step.optionGroupId) : step.presentation.options.length === 1 ? step.presentation.options[0] : undefined)
+  if (response.kind === 'option') return typeof response.optionId === 'string' && !!group?.choices.some((choice) => choice.optionId === response.optionId)
+  if (response.kind === 'cell') return step.cellCount !== undefined && integer(response.position, 1) && response.position <= step.cellCount
+  if (response.kind === 'cell_set') { const cellCount = step.cellCount; return cellCount !== undefined && list(response.positions, (position) => integer(position, 1) && position <= cellCount) && new Set(response.positions).size === response.positions.length }
+  if (response.kind === 'ordered' || response.kind === 'filtered_ordered') return !!step.responseTokens && Array.isArray(response.tokens) && response.tokens.every((token: unknown) => token === null || typeof token === 'string' && step.responseTokens?.includes(token)) && (step.requiredResponseLength === undefined || response.tokens.length === step.requiredResponseLength) && (response.kind !== 'filtered_ordered' || response.tokens.every((token: unknown) => token !== null))
+  return false
+}
+
+const validBatchResponse = (steps: AssessmentPerformanceActivityStepDto[], response: ChcTaskResponse, observations: ChcBatchObservationDto[]): boolean => {
+  const responseSteps = steps.filter((step) => step.event === 'response')
+  if (responseSteps.length === 0) return false
+  if (response.kind === 'unit_stream') {
+    const expected = responseSteps.filter((step) => step.unitId !== null)
+    return response.units.length === expected.length && response.units.every((unit, index) => {
+      const step = expected[index]
+      const observed = observations.find((item) => item.stepId === step?.stepId)?.unitResponse
+      return !!step && !!observed && unit.unitId === step.unitId && unit.unitId === observed.unitId && unit.state === observed.state && JSON.stringify(unit.response) === JSON.stringify(observed.response) && unit.elapsedMs === observed.elapsedMs && (unit.state !== 'submitted' || batchResponseValid(step, unit.response))
+    })
+  }
+  const standalone = responseSteps.find((step) => step.unitId === null)
+  if (!standalone || standalone.responseKind !== response.kind) return false
+  if (response.kind === 'option') {
+    const group = standalone.stimulus?.optionGroup ?? (standalone.optionGroupId ? standalone.presentation.options.find((item) => item.groupId === standalone.optionGroupId) : standalone.presentation.options.length === 1 ? standalone.presentation.options[0] : undefined)
+    return !!group?.choices.some((option) => option.optionId === response.optionId)
+  }
+  if (response.kind === 'ordered' || response.kind === 'filtered_ordered') {
+    const values = response.tokens.filter((token): token is string => token !== null)
+    return !!standalone.responseTokens && response.tokens.every((token) => token === null || standalone.responseTokens?.includes(token)) && (standalone.requiredResponseLength === undefined || response.tokens.length === standalone.requiredResponseLength) && (response.kind === 'filtered_ordered' || standalone.allowRepeatedTokens === true || new Set(values).size === values.length) && (response.kind !== 'filtered_ordered' || new Set(values).size === values.length)
+  }
+  return false
 }

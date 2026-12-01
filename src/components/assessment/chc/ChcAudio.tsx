@@ -3,10 +3,10 @@ import { Button } from '@/components/ui/button'
 import { safeMediaUrl } from '@/lib/assessment-contract'
 import type { AssessmentMediaDto } from '@/types/assessment'
 
-interface Props { currentStep: string; media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: (started: boolean) => void }
+interface Props { currentStep: string; media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; retryAllowed?: boolean; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: (started: boolean) => void }
 const LOAD_TIMEOUT_MS = 15000
 
-export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, onPlayingChange, onComplete, onFailure }: Props) => {
+export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, retryAllowed = true, onPlayingChange, onComplete, onFailure }: Props) => {
   const audio = useRef<HTMLAudioElement>(null)
   const callbacks = useRef({ onPlayingChange, onComplete, onFailure })
   useEffect(() => { callbacks.current = { onPlayingChange, onComplete, onFailure } }, [onPlayingChange, onComplete, onFailure])
@@ -56,7 +56,7 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, onPlayi
     const timeout = window.setTimeout(() => {
       if (generation.current === currentGeneration && startedAt.current === null && !completed.current && !failed.current && element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) failRef.current('load timeout')
     }, LOAD_TIMEOUT_MS)
-    return () => { window.clearTimeout(timeout); if (startTimer.current !== null) window.clearTimeout(startTimer.current); generation.current += 1 }
+    return () => { window.clearTimeout(timeout); if (startTimer.current !== null) window.clearTimeout(startTimer.current); generation.current += 1; element.pause() }
   }, [sourceAttempt, valid])
   useEffect(() => {
     if (!playing) return
@@ -117,6 +117,6 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, onPlayi
     <div className="flex flex-wrap items-center gap-3"><Button type="button" className="min-h-11" disabled={busy || startingUi || playing || done || !!error} onClick={() => void play()}>{playing ? 'Listening…' : done ? 'Listened' : startingUi ? 'Starting…' : 'Play audio'}</Button><span className="text-sm text-slate-600">Listen once · {Math.floor(elapsed / 60)}:{String(Math.floor(elapsed % 60)).padStart(2, '0')}{duration !== null ? ` / ${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}` : ''}</span></div>
     <div role="progressbar" aria-label="Audio progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={duration ? Math.min(100, Math.round(elapsed / duration * 100)) : 0} className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full bg-teal-700" style={{ width: duration ? `${Math.min(100, elapsed / duration * 100)}%` : '0%' }} /></div>
     <p role={error ? 'alert' : 'status'} className="mt-2 min-h-5 text-sm text-slate-600">{error || (done ? 'Playback completed.' : playing ? 'Audio is playing.' : startingUi ? 'Buffering audio…' : ready ? 'Ready to play.' : 'Preparing audio. You can press Play audio now.')}</p>
-    {error && !hasStarted && <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={retry}>Retry audio</Button>}
+    {error && !hasStarted && retryAllowed && <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={retry}>Retry audio</Button>}
   </div>
 }

@@ -35,6 +35,9 @@ export const ChcStimulus = ({ step, media, visible, questionText, mediaAttempt =
   }
   const s = step.stimulus
   const assets = chcStimulusMedia(step, media)
+  const targetAssets = media.filter((item) => !item.optionId && item.role === 'baseline' && (item.mediaType === 'image' || item.mediaType === 'svg'))
+  const visibleAssets = assets.filter((item) => item.role !== 'baseline')
+  const sampleMedia = step.stimulus?.sampleMedia
   const gridRows = s?.gridRows ?? 0
   const gridColumns = s?.gridColumns ?? 0
   const highlight = step.event === 'study' && s?.highlightOrder?.length === 1 ? s.highlightOrder[0] : undefined
@@ -42,9 +45,10 @@ export const ChcStimulus = ({ step, media, visible, questionText, mediaAttempt =
   const rowA = study && step.phase === 'study_row_A'
   const rowB = study && step.phase === 'study_row_B'
   const currentPhase = ['study', 'cue', 'interference', 'presentation', 'response', 'practice'].includes(step.event)
-  if (step.event === 'presentation' && !s?.text && !s?.cue && !s?.candidate && !s?.sample && !s?.current && !s?.currentEvent && !s?.cells?.length && !s?.responseCells?.length && assets.length === 0) return <div className="mt-3 min-h-24" />
+  if (step.event === 'presentation' && !s?.text && !s?.cue && !s?.candidate && !s?.sample && !s?.current && !s?.currentEvent && !s?.cells?.length && !s?.responseCells?.length && visibleAssets.length === 0 && targetAssets.length === 0) return <div className="mt-3 min-h-24" />
   const currentTokens = s?.tokens ?? s?.numberTokens?.map(String) ?? []
-  return <div className="mt-3 grid min-w-0 gap-3" aria-label="Current activity material">
+  const positionClass = s?.position === 'left' ? 'justify-self-start' : s?.position === 'right' ? 'justify-self-end' : 'justify-self-center'
+  return <div className={`mt-3 grid min-w-0 gap-3 ${positionClass}`} aria-label="Current activity material">
     {currentPhase && s?.text && s.text.replace(/\s+/g, ' ').trim() !== questionText?.replace(/\s+/g, ' ').trim() && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{s.text}</p>}
     {currentPhase && s?.cue && <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 text-center font-medium"><ChcShapeToken token={s.cue} /></div>}
     {study && s?.studyText && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{s.studyText}</p>}
@@ -56,7 +60,9 @@ export const ChcStimulus = ({ step, media, visible, questionText, mediaAttempt =
     {rowA && s?.rowA && <div><p className="mb-2 text-sm font-medium">Row A</p><TokenRow tokens={s.rowA} /></div>}{rowB && s?.rowB && <div><p className="mb-2 text-sm font-medium">Row B</p><TokenRow tokens={s.rowB} /></div>}
     {study && s?.studyPairs && <div className="grid gap-2">{s.studyPairs.map((pair, index) => <div key={index} className="rounded-lg border p-3"><p className="mb-1 text-xs font-medium text-slate-500">{pair.context ?? 'Study pair'}</p><div className="flex flex-wrap items-center gap-2"><ChcShapeToken token={pair.cue} />{pair.target && <ChcShapeToken token={pair.target} />}{pair.targetSequence && <TokenRow tokens={pair.targetSequence} />}</div></div>)}</div>}
     {study && s?.studyFacts && <div className="grid gap-2">{s.studyFacts.map((fact, index) => <div key={index} className="rounded-lg border p-3 text-sm">{Object.entries(fact).map(([name, value]) => value && <p key={name}><span className="font-medium capitalize">{name}: </span>{value}</p>)}</div>)}</div>}
+    {targetAssets.map((item) => <figure key={`target:${item.mediaId}:${item.url}`} className="mx-auto grid justify-items-center gap-1"><figcaption className="text-xs text-slate-600">Target</figcaption><AssessmentMedia media={item} variant="chc-stimulus" alt="Target pattern" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(item.mediaId, item.url, readiness)} /></figure>)}
     {assets.length === 0 && ['presentation', 'response', 'practice'].includes(step.event) && s?.sample && <div className="rounded-lg border p-3"><p className="mb-1 text-xs font-medium text-slate-500">Sample</p><ChcShapeToken token={s.sample} /></div>}{assets.length === 0 && ['presentation', 'response', 'practice'].includes(step.event) && s?.candidate && <div className="rounded-lg border p-3"><p className="mb-1 text-xs font-medium text-slate-500">Candidate</p><ChcShapeToken token={s.candidate} /></div>}
-    {assets.length > 0 && <div className="mx-auto grid w-full max-w-2xl min-w-0 justify-items-center gap-3">{assets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}:${mediaAttempt}`} media={item} variant="chc-stimulus" alt="Current activity picture" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(item.mediaId, item.url, readiness)} />)}</div>}
+    {sampleMedia && !['cell', 'cell_set'].includes(step.responseKind ?? '') && ['presentation', 'response', 'practice', 'study'].includes(step.event) && <figure className="mx-auto grid justify-items-center gap-1"><figcaption className="text-xs text-slate-600">Sample</figcaption><AssessmentMedia media={sampleMedia} variant="chc-stimulus" alt="Sample pattern" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(sampleMedia.mediaId, sampleMedia.url, readiness)} /></figure>}
+    {visibleAssets.length > 0 && <div className="mx-auto grid w-full max-w-2xl min-w-0 justify-items-center gap-3">{visibleAssets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}:${mediaAttempt}`} media={item} variant="chc-stimulus" alt="Current activity picture" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(item.mediaId, item.url, readiness)} />)}</div>}
   </div>
 }

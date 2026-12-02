@@ -1,10 +1,9 @@
-import ComingSoon from '@/components/common/ComingSoon'
+import { Assessment } from '@/components/assessment/Assessment'
+import { useParams } from 'react-router'
 
-const AssessmentPage = () => (
-  <ComingSoon
-    title="Start Assessment"
-    description="The guided student assessment, scoring, and report experience are still being developed."
-  />
-)
+const AssessmentPage = () => {
+  const { assessmentId } = useParams()
+  return <Assessment key={assessmentId ?? 'start'} assessmentId={assessmentId} />
+}
 
 export default AssessmentPage

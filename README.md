@@ -1,28 +1,26 @@
 # Career Matcher Frontend
 
-React, TypeScript, Vite, React Router, Tailwind CSS v4, Redux Toolkit, and RTK Query foundation for Career Matcher.
+React, TypeScript, Vite, React Router, Tailwind CSS v4, Redux Toolkit, and RTK Query frontend.
 
 ## Setup
 
-The required packages are listed in `package.json`. Install them with `npm install` when ready.
+Set `VITE_BE_API_URL` to the actual backend HTTP(S) origin only; the shared transport appends `/api` once. The registration form offers five local age labels without an environment catalog. The backend decides eligibility and provisioning. The backend must allow the trusted frontend origin and `Authorization` header through CORS. Use a trusted origin and TLS in production.
 
-Copy `.env.example` to `.env` and set `VITE_BE_API_URL` to the backend origin only, such as `http://localhost:5000`. The shared transport appends `/api` once. The backend port may differ if `PORT` is overridden. No question endpoints are defined yet, so the home page does not make requests.
+## Routes
 
-## Validate
+- `/` is the minimal home page.
+- `/questions` is the existing question review flow; its preview API and types are separate from the learner flow.
+- `/assessment` registers or resumes one learner session in the same tab, shows issued choice and public CHC performance steps, submits responses, and displays the backend HTML report when ready. It uses POST `/api/career-matcher/assessment`, GET `/api/career-matcher/assessment/:id`, POST `/api/career-matcher/assessment/:id/submit-response`, and GET `/api/career-matcher/assessment/:id/report`.
+
+The assessment capability and identity are retained in `sessionStorage` for same-tab reload. At most one exact pending operation is retained temporarily for uncertain-submit recovery. `sessionStorage` is accessible to scripts on the same origin, so this is not an account login, secure vault, or cross-device recovery mechanism. Losing the capability may permanently lose access. Registration and pending-submission retries are explicit; no background mutation is sent on reload.
+
+The backend owns model progress, readiness, and the HTML report. Manual backend and database provisioning remains external to this frontend. After provisioning, manually start an assessment with the existing button, answer issued tasks for a backend-configured RIASEC-only form if available, and confirm the report. Then check other enabled models only with reviewed backend data. No runtime assessment was executed as part of this source change.
+
+CHC supports issued static choice, audio, visual memory, sequence memory, learn and retain, and timed fluency steps through the existing performance renderer where the backend provides a complete step contract. The current backend requires `practiceRound` for practice submissions but does not project it, and does not project `cellCount` or `omissionAllowed`; those steps stop safely when their public domain is missing. PISA now has typed contracts, a media step, and a native meaning roles editor with explicit draft and submit. The other thirteen variants remain unavailable in the learner UI: comic locked panels, paired visual layout, sign asset palette, poster template, paired space plan, social flow, timed allocation, resource return, causal pair, cloth experiment, general experiment, story revision, and investigation builder. The current backend also omits `pieceAssets` from the paired layout projection and an editable baseline scene for posters. Final backend provisioning, scientific form readiness, eligibility, approved rubric, consent, storage and release policy remain independent deployment requirements. The frontend does not establish scientific validity or a complete seven-model learner journey.
+
+## Verification
 
 ```sh
-npm run build
 npm run lint
-npm run dev
+npm run build
 ```
-
-Open `/` to see the project name. Open an unknown path such as `/missing` to see the fallback route.
-
-## Architecture
-
-- `src/main.tsx` wraps the app with Redux `Provider`.
-- `src/App.tsx` mounts `RouterProvider` from `react-router`.
-- `src/router/` owns routes; `src/pages/` contains thin route wrappers; `src/components/` contains UI.
-- `src/services/api.ts` exports the shared `fetchBaseQuery` transport. Each domain defines its own `createApi`; `src/services/questionApi.ts` currently has no endpoints.
-- `src/store/store.ts` registers `questionApi`'s reducer and middleware once and exports the typed Redux hooks.
-- `src/layout/` is reserved for a real app shell; `src/types/common.ts` holds the backend response envelope, and future domain DTOs belong in `src/types/`.

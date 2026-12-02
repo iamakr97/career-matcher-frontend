@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { LoaderCircle } from 'lucide-react'
+import { Check, LoaderCircle } from 'lucide-react'
 import { AssessmentMedia, type MediaReadiness } from '@/components/assessment/AssessmentMedia'
 import { Button } from '@/components/ui/button'
 import { choiceMedia, choicePresentationKind } from '@/lib/assessment-media'
@@ -46,19 +46,22 @@ export const ChoiceQuestion = ({ question, interaction, busy, locked, stimulusBl
   }
   if (invalid) return <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive"><span>This issued response format is unavailable.</span><Button type="button" variant="outline" disabled={busy} onClick={onCheck}>Check current state</Button></div>
   const scale = kind === 'scale' || kind === 'comparison'
-  return <div aria-busy={saving || busy}>
+  const reactionScale = options.length === 5 && (question.model === 'riasec' && question.presentation.layout === 'option_list' || interaction.responseFamily === 'agreement')
+  const gridStyle = kind === 'cards' ? 'choice-grid illustrated grid grid-cols-2' : kind === 'comparison' ? 'choice-grid scale compare-scale grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))]' : scale ? `choice-grid scale grid ${reactionScale ? 'reactions ' : ''}grid-cols-[repeat(auto-fit,minmax(120px,1fr))]` : 'choice-list grid grid-cols-1'
+  const mouths = ['M9 25 Q18 12 27 25', 'M11 23 Q18 18 25 23', 'M11 22 H25', 'M11 21 Q18 28 25 21', 'M9 19 Q18 34 27 19 Z']
+  return <div className="answer-area" aria-busy={saving || busy}>
     {group.prompt && !preceding.some((item) => same(group.prompt, item)) && <p className="mb-3 whitespace-pre-wrap break-words text-sm font-medium text-slate-700">{group.prompt}</p>}
     <p className="mb-3 text-sm font-medium text-[#334155]">Choose one answer</p>
-    <div role="group" aria-label="Answer choices" className={scale ? 'grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(120px,1fr))] sm:gap-3' : kind === 'cards' ? 'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]' : 'grid grid-cols-1 gap-3'}>
+    <div role="group" aria-label="Answer choices" aria-busy={saving || busy} className={`${gridStyle} gap-3`}>
       {options.map(({ choice, media: assets }, index) => {
         const text = labelFor(choice)
         const label = text || `Option image ${index + 1}`
         const active = selected === choice.optionId
-        return <button key={choice.optionId} type="button" aria-label={label} aria-pressed={active} disabled={!canSubmit} onClick={() => void submit(choice.optionId)} className={`relative flex min-h-14 min-w-0 rounded-xl border bg-white text-[#0f172a] transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-300 disabled:cursor-default ${active ? 'border-[#2563eb] bg-[#eff6ff] ring-1 ring-inset ring-[#2563eb]' : 'border-[#d8e1ec] enabled:hover:border-[#8caff3] enabled:hover:bg-[#f9fbff]'} ${scale || kind === 'cards' ? 'flex-col items-center justify-center gap-2 px-2 py-4 text-center' : 'w-full items-center gap-3 px-4 py-4 text-left'}`}>
-          {!scale && kind !== 'cards' && <span aria-hidden="true" className={`size-5 shrink-0 rounded-full border-2 ${active ? 'border-[#2563eb] bg-[#2563eb]' : 'border-[#aebdd0]'}`} />}
-          {assets.length > 0 && <span className="flex min-w-0 w-full flex-wrap justify-center gap-2">{assets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}:${mediaAttempt}`} media={item} variant={item.role === 'option_icon' ? 'icon' : kind === 'cards' ? 'visual-option' : 'option'} alt={item.role === 'option_icon' ? '' : text ? '' : label} onAvailability={availability} retryable={false} />)}</span>}
-          <span className={scale ? 'min-w-0 whitespace-pre-wrap break-words text-[11px] leading-4 sm:text-sm sm:leading-5 [overflow-wrap:anywhere]' : 'min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-5 [overflow-wrap:anywhere]'}>{text || label}</span>
-          <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center">{active && (saving || busy) ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : active ? <span className="size-2.5 rounded-full bg-[#2563eb]" /> : null}</span>
+        return <button key={choice.optionId} type="button" aria-label={label} aria-pressed={active} disabled={!canSubmit} onClick={() => void submit(choice.optionId)} className={`option relative flex min-w-0 rounded-[12px] border text-[#0f172a] transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-300 disabled:cursor-default ${active ? 'selected border-[#2563eb] bg-[#eff6ff] ring-1 ring-inset ring-[#2563eb]' : 'border-[#d8e1ec] bg-white enabled:hover:border-[#8caff3] enabled:hover:bg-[#f9fbff]'} ${kind === 'cards' ? 'min-h-[92px] flex-col items-center justify-center gap-2 px-3 py-3 text-center' : scale ? 'min-h-[76px] flex-col items-center justify-center gap-2 px-2 py-4 text-center' : 'min-h-[62px] w-full items-center gap-3 px-[18px] py-4 text-left'}`}>
+          {!scale && kind !== 'cards' && <span aria-hidden="true" className={`indicator grid size-5 shrink-0 place-items-center rounded-full border ${active ? 'border-[#2563eb]' : 'border-[#aebdd0]'}`}>{active && <span className="size-2.5 rounded-full bg-[#2563eb]" />}</span>}
+          {reactionScale ? <span className="option-visual" aria-hidden="true"><svg className="reaction-face" viewBox="0 0 36 36" stroke="#263244" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="18" r="15" /><circle cx="12" cy="13.5" r="1.25" fill="#263244" stroke="none" /><circle cx="24" cy="13.5" r="1.25" fill="#263244" stroke="none" /><path d={mouths[Math.min(index, 4)]} /></svg></span> : assets.length > 0 && <span className="option-visual flex min-w-0 w-full flex-wrap justify-center gap-2">{assets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}:${mediaAttempt}`} media={item} variant={item.role === 'option_icon' ? 'icon' : kind === 'cards' ? 'visual-option' : 'option'} alt={item.role === 'option_icon' ? '' : text ? '' : label} onAvailability={availability} retryable={false} />)}</span>}
+          <span className="answer-text min-w-0 whitespace-pre-wrap break-words text-sm leading-5 [overflow-wrap:anywhere]">{text || label}</span>
+          <span aria-hidden="true" className="option-state grid size-5 shrink-0 place-items-center">{active && (saving || busy) ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : active ? <Check className="size-4" /> : null}</span>
         </button>
       })}
     </div>

@@ -87,6 +87,5 @@ export const ChoiceQuestion = ({ question, interaction, busy, locked, stimulusBl
     </div>
     {failed && <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-destructive"><span>A picture could not load. Retry the pictures before continuing.</span><Button type="button" variant="outline" disabled={busy || locked} onClick={() => { setReadiness(Object.fromEntries(optionMedia.map((item) => [item.mediaId, 'loading' as const]))); setMediaAttempt((value) => value + 1) }}>Retry media</Button></div>}
     {submissionFailed && <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-destructive"><span>Unable to submit this answer. Check the current state before continuing.</span><Button type="button" variant="outline" disabled={busy} onClick={onCheck}>Check current state</Button></div>}
-    {(saving || busy && selected || locked) && <p role="status" aria-live="polite" className="mt-2 text-sm text-[#64748b]">{saving || busy && selected ? 'Saving your answer…' : 'Checking your saved answer before continuing.'}</p>}
   </div>
 }

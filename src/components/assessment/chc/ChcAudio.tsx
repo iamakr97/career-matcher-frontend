@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Headphones } from 'lucide-react'
 import { safeMediaUrl } from '@/lib/assessment-contract'
+import { preparedMediaSource } from '@/lib/assessment-media'
 import type { AssessmentMediaDto } from '@/types/assessment'
 
 interface Props { currentStep: string; media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; guidance?: string; retryAllowed?: boolean; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: (started: boolean) => void }
@@ -28,8 +29,8 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
   const [error, setError] = useState('')
   const [elapsed, setElapsed] = useState(0)
   const [duration, setDuration] = useState<number | null>(null)
-  const source = useFallback && media.fallback ? media.fallback.url : media.url
-  const valid = (useFallback ? media.fallback?.mediaType : media.mediaType) === 'audio' && !!safeMediaUrl(source) && limit === 1 && !allowReplay
+  const source = preparedMediaSource(media) ?? (useFallback && media.fallback ? media.fallback.url : media.url)
+  const valid = (useFallback ? media.fallback?.mediaType : media.mediaType) === 'audio' && !!(preparedMediaSource(media) || safeMediaUrl(source)) && limit === 1 && !allowReplay
   const diagnose = (event: string, rejection?: unknown) => {
     if (!import.meta.env.DEV) return
     const element = audio.current
@@ -68,11 +69,6 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
     const interval = window.setInterval(() => { if (audio.current) setElapsed(audio.current.currentTime) }, 250)
     return () => window.clearInterval(interval)
   }, [playing])
-  useEffect(() => {
-    const hidden = () => { if (document.hidden && startedAt.current !== null && !completed.current) { audio.current?.pause(); failRef.current('document hidden') } }
-    document.addEventListener('visibilitychange', hidden)
-    return () => document.removeEventListener('visibilitychange', hidden)
-  }, [])
   const play = async () => {
     const element = audio.current
     if (!element || !valid || busy || starting.current || playing || completed.current || failed.current) return
@@ -127,7 +123,7 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
   }
   if (!valid) return <p role="alert" className="text-sm text-destructive">Audio binding is unavailable.</p>
   return <div className="audio-player" aria-label="Listening activity">
-    <audio ref={audio} key={`${media.mediaId}:${source}:${sourceAttempt}`} src={source} preload="auto" aria-label="Assessment audio" onLoadedMetadata={(event) => { diagnose('loadedmetadata'); const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) setDuration(value) }} onLoadedData={() => { diagnose('loadeddata'); setReady(true) }} onCanPlay={() => { diagnose('canplay'); setReady(true) }} onPlaying={() => { if (completed.current || failed.current) return; diagnose('playing'); if (startTimer.current !== null) window.clearTimeout(startTimer.current); if (startedAt.current === null) { startedAt.current = performance.now(); setHasStarted(true) } starting.current = false; setStartingUi(false); setPlaying(true); callbacks.current.onPlayingChange(true) }} onWaiting={() => { if (startedAt.current !== null && !completed.current) fail('playback waiting'); else diagnose('waiting before playback') }} onStalled={() => { if (startedAt.current !== null && !completed.current) fail('playback stalled'); else diagnose('stalled before playback') }} onEnded={finish} onPause={() => { if (startedAt.current !== null && !completed.current && !failed.current && !audio.current?.ended && !document.hidden) fail('unexpected pause') }} onError={mediaError} />
+    <audio ref={audio} key={`${media.mediaId}:${source}:${sourceAttempt}`} src={source} preload="auto" aria-label="Assessment audio" onLoadedMetadata={(event) => { diagnose('loadedmetadata'); const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) setDuration(value) }} onLoadedData={() => { diagnose('loadeddata'); setReady(true) }} onCanPlay={() => { diagnose('canplay'); setReady(true) }} onPlaying={() => { if (completed.current || failed.current) return; diagnose('playing'); if (startTimer.current !== null) window.clearTimeout(startTimer.current); if (startedAt.current === null) { startedAt.current = performance.now(); setHasStarted(true) } starting.current = false; setStartingUi(false); setPlaying(true); callbacks.current.onPlayingChange(true) }} onWaiting={() => { if (startedAt.current !== null && !completed.current) fail('playback waiting'); else diagnose('waiting before playback') }} onStalled={() => { if (startedAt.current !== null && !completed.current) fail('playback stalled'); else diagnose('stalled before playback') }} onEnded={finish} onPause={() => { if (startedAt.current !== null && !completed.current && !failed.current && !audio.current?.ended) fail('unexpected pause') }} onError={mediaError} />
     <div className="intro-mark"><Headphones className="ico" aria-hidden="true" /></div><h2>Listen carefully</h2>{guidance && <p className="audio-guidance">{guidance}</p>}<p className="muted center">The question will appear when the recording ends.</p>
     <Button type="button" className="btn" disabled={busy || startingUi || playing || done || !!error} onClick={() => void play()}>{playing ? 'Listening…' : done ? 'Listened' : startingUi ? 'Starting…' : 'Play recording'}</Button>
     <div className={`wave ${playing ? 'playing' : ''}`} aria-hidden="true">{Array.from({ length: 27 }, (_, index) => <i key={index} style={{ height: `${15 + 36 * Math.abs(Math.sin(index * 1.9))}px`, animationDelay: `${index % 7 * 70}ms` }} />)}</div>

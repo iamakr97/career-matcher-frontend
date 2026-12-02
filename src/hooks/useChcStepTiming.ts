@@ -17,6 +17,7 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
     let secondFrame = 0
     let interval = 0
     let timeout = 0
+    let scheduled = false
     const tick = () => {
       if (stopped.current || fired.current || deadline.current === null || startedAt.current === null) return
       const now = performance.now()
@@ -29,7 +30,8 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
       }
     }
     const schedule = () => {
-      if (stopped.current || fired.current || document.hidden) return
+      if (stopped.current || fired.current || scheduled) return
+      scheduled = true
       if (startedAt.current === null) {
         flushSync(() => setStarted(true))
         startedAt.current = performance.now()

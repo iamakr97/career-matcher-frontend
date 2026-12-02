@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssessmentMedia, type MediaReadiness } from '@/components/assessment/AssessmentMedia'
 import { AssessmentStatus } from '@/components/assessment/AssessmentStatus'
 import { ChoiceQuestion } from '@/components/assessment/ChoiceQuestion'
@@ -6,7 +6,7 @@ import { ChcQuestion } from '@/components/assessment/chc/ChcQuestion'
 import { PisaQuestion } from '@/components/assessment/pisa/PisaQuestion'
 import { Button } from '@/components/ui/button'
 import { Info } from 'lucide-react'
-import { choiceMedia } from '@/lib/assessment-media'
+import { choiceMedia, preloadMedia, releasePreparedMedia } from '@/lib/assessment-media'
 import type { OperationOutcome } from '@/hooks/useAssessmentSession'
 import type { AssessmentOperationIntent, AssessmentQuestionDto } from '@/types/assessment'
 
@@ -16,24 +16,41 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   const heading = useRef<HTMLHeadingElement>(null)
   const interaction = question.interaction
   const group = interaction.kind === 'choice' ? question.presentation.options.find((item) => item.groupId === interaction.optionGroupId) : undefined
-  const stimulus = group ? choiceMedia(question.presentation, group).stimulus : []
+  const stimulus = useMemo(() => group ? choiceMedia(question.presentation, group).stimulus : [], [question, group])
   const comparison = interaction.kind === 'choice' && interaction.responseFamily === 'picture_comparison'
-  const pictures = comparison ? ['picture_a', 'picture_b'].map((id) => stimulus.filter((item) => item.mediaId.toLowerCase() === id && (item.mediaType === 'image' || item.mediaType === 'svg'))) : []
+  const pictures = useMemo(() => comparison ? ['picture_a', 'picture_b'].map((id) => stimulus.filter((item) => item.mediaId.toLowerCase() === id && (item.mediaType === 'image' || item.mediaType === 'svg'))) : [], [comparison, stimulus])
   const missingComparison = comparison && (pictures.some((items) => items.length !== 1) || stimulus.length !== 2)
-  const displayStimulus = comparison ? pictures.flatMap((items) => items.length === 1 ? items : []) : stimulus
+  const displayStimulus = useMemo(() => comparison ? pictures.flatMap((items) => items.length === 1 ? items : []) : stimulus, [comparison, stimulus, pictures])
   const meaningfulPrompt = !!question.questionText?.trim() || !!question.presentation.title?.trim()
   const requiredStimulus = displayStimulus
+  const labels = group?.choices.map((choice) => (choice.text?.trim() || choice.value?.trim() || '').toLowerCase()) ?? []
+  const reactionLabels = new Set(['strongly dislike', 'strongly disagree', 'dislike', 'disagree', 'not sure', 'neither agree nor disagree', 'neutral', 'like', 'agree', 'strongly like', 'strongly agree'])
+  const localReactions = labels.length === 5 && (question.model === 'riasec' && question.presentation.layout === 'option_list' || interaction.kind === 'choice' && interaction.responseFamily === 'agreement') && labels.every((label) => reactionLabels.has(label))
+  const issuedMedia = interaction.kind === 'choice' && group ? [...displayStimulus, ...(localReactions ? [] : choiceMedia(question.presentation, group).options.flatMap(({ media }) => media))] : []
+  const mediaKey = issuedMedia.map((item) => `${item.mediaId}:${item.mediaType}:${item.url}:${item.fallback?.url ?? ''}`).join('|')
+  const questionMedia = useMemo(() => issuedMedia, [mediaKey])
+  const [prepared, setPrepared] = useState<{ key: string; state: MediaReadiness } | null>(null)
+  const [prepareAttempt, setPrepareAttempt] = useState(0)
+  useEffect(() => {
+    if (interaction.kind !== 'choice') return
+    let active = true
+    const cancelers = new Set<() => void>()
+    const assets = [...new Map(questionMedia.map((item) => [`${item.mediaType}:${item.url}`, item])).values()]
+    void Promise.all(assets.map((item) => preloadMedia(item, cancelers))).then((ready) => { if (active) setPrepared({ key: mediaKey, state: ready.every(Boolean) ? 'ready' : 'failed' }) })
+    return () => { active = false; for (const cancel of cancelers) cancel(); releasePreparedMedia(assets) }
+  }, [interaction.kind, mediaKey, prepareAttempt, questionMedia])
   const missingStimulus = missingComparison || interaction.kind === 'choice' && !meaningfulPrompt && stimulus.length === 0
   const [readiness, setReadiness] = useState<Record<string, MediaReadiness>>(() => Object.fromEntries(stimulus.map((item) => [item.mediaId, 'loading' as const])))
-  useEffect(() => { if (interaction.kind === 'choice') heading.current?.focus({ preventScroll: true }) }, [assessmentId, question.attemptId, interaction.kind])
+  useEffect(() => { if (interaction.kind === 'choice' && prepared?.key === mediaKey && prepared.state === 'ready') heading.current?.focus({ preventScroll: true }) }, [assessmentId, question.attemptId, interaction.kind, prepared, mediaKey])
   const availability = (id: string, _ready: boolean, next: MediaReadiness) => setReadiness((old) => old[id] === next ? old : { ...old, [id]: next })
   const allRequiredReady = requiredStimulus.every((item) => readiness[item.mediaId] === 'ready')
   const requiredFailed = requiredStimulus.some((item) => readiness[item.mediaId] === 'failed')
   const stimulusBlocked = missingStimulus || !allRequiredReady
   if (interaction.kind === 'performance') return <section className="performance min-w-0"><ChcQuestion assessmentId={assessmentId} stateRevision={stateRevision} question={question} step={interaction.protocol} busy={busy} locked={locked} localRecoveryRequired={localRecoveryRequired} onMarkActivityStarted={onMarkActivityStarted} onSubmit={onOperation} onCheck={onCheck} /></section>
   if (question.recoveryRequired) {
-    return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-7"><p className="mb-3 text-sm text-slate-700">This activity cannot safely continue. Check its current state before continuing.</p>{!locked && <AssessmentStatus title="Response recovery needed" description="Check the current state before continuing." onCheck={onCheck} busy={busy} />}{!locked && interaction.kind === 'constructed_activity' && question.allowedOperations.includes('interrupt') && <Button type="button" className="mt-4" disabled={busy} onClick={() => void onOperation({ operation: 'interrupt', reason: 'Recover interrupted activity', observation: { technicalEvents: ['protected_recovery_required'] } })}>Resolve interrupted activity</Button>}</section>
+    return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-7"><p className="mb-3 text-sm text-slate-700">This activity needs recovery, but the service has not supplied a resumable operation.</p>{!locked && <AssessmentStatus title="Response recovery needed" description="Check the current state before continuing." onCheck={onCheck} busy={busy} />}</section>
   }
+  if (interaction.kind === 'choice' && (prepared?.key !== mediaKey || prepared.state !== 'ready')) return <div className="min-h-32" role={prepared?.state === 'failed' ? 'alert' : 'status'}>{prepared?.state === 'failed' ? <><p>Required question media could not be prepared.</p><Button type="button" variant="outline" className="mt-3" onClick={() => setPrepareAttempt((value) => value + 1)}>Retry media</Button></> : <p>Preparing question materials…</p>}</div>
   const primary = question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'
   const distinctHelper = question.helperText && ![primary, question.description, question.presentation.title, question.instructions].some((item) => same(question.helperText, item))
   const pisaConstraints = interaction.kind === 'constructed_activity' ? interaction.editor.constraints?.filter((item) => ![primary, question.description, question.presentation.title, question.instructions, question.helperText].some((shown) => same(item, shown))) ?? [] : []

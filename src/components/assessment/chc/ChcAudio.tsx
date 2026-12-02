@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Headphones } from 'lucide-react'
 import { safeMediaUrl } from '@/lib/assessment-contract'
 import type { AssessmentMediaDto } from '@/types/assessment'
 
-interface Props { currentStep: string; media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; retryAllowed?: boolean; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: (started: boolean) => void }
+interface Props { currentStep: string; media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; guidance?: string; retryAllowed?: boolean; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: (started: boolean) => void }
 const LOAD_TIMEOUT_MS = 15000
 
-export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, retryAllowed = true, onPlayingChange, onComplete, onFailure }: Props) => {
+export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidance, retryAllowed = true, onPlayingChange, onComplete, onFailure }: Props) => {
   const audio = useRef<HTMLAudioElement>(null)
   const callbacks = useRef({ onPlayingChange, onComplete, onFailure })
   useEffect(() => { callbacks.current = { onPlayingChange, onComplete, onFailure } }, [onPlayingChange, onComplete, onFailure])
@@ -124,11 +125,14 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, retryAl
     callbacks.current.onComplete(1, observed)
   }
   if (!valid) return <p role="alert" className="text-sm text-destructive">Audio binding is unavailable.</p>
-  return <div className="min-h-32" aria-label="Listening activity">
+  return <div className="audio-player" aria-label="Listening activity">
     <audio ref={audio} key={`${media.mediaId}:${source}:${sourceAttempt}`} src={source} preload="auto" aria-label="Assessment audio" onLoadedMetadata={(event) => { diagnose('loadedmetadata'); const value = event.currentTarget.duration; if (Number.isFinite(value) && value > 0) setDuration(value) }} onLoadedData={() => { diagnose('loadeddata'); setReady(true) }} onCanPlay={() => { diagnose('canplay'); setReady(true) }} onPlaying={() => { if (completed.current || failed.current) return; diagnose('playing'); if (startTimer.current !== null) window.clearTimeout(startTimer.current); if (startedAt.current === null) { startedAt.current = performance.now(); setHasStarted(true) } starting.current = false; setStartingUi(false); setPlaying(true); callbacks.current.onPlayingChange(true) }} onWaiting={() => { if (startedAt.current !== null && !completed.current) fail('playback waiting'); else diagnose('waiting before playback') }} onStalled={() => { if (startedAt.current !== null && !completed.current) fail('playback stalled'); else diagnose('stalled before playback') }} onEnded={finish} onPause={() => { if (startedAt.current !== null && !completed.current && !failed.current && !audio.current?.ended && !document.hidden) fail('unexpected pause') }} onError={mediaError} />
-    <div className="flex flex-wrap items-center gap-3"><Button type="button" className="min-h-11" disabled={busy || startingUi || playing || done || !!error} onClick={() => void play()}>{playing ? 'Listening…' : done ? 'Listened' : startingUi ? 'Starting…' : 'Play audio'}</Button><span className="text-sm text-slate-600">Listen once · {Math.floor(elapsed / 60)}:{String(Math.floor(elapsed % 60)).padStart(2, '0')}{duration !== null ? ` / ${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}` : ''}</span></div>
-    <div role="progressbar" aria-label="Audio progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={duration ? Math.min(100, Math.round(elapsed / duration * 100)) : 0} className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full bg-blue-600" style={{ width: duration ? `${Math.min(100, elapsed / duration * 100)}%` : '0%' }} /></div>
-    <p role={error ? 'alert' : 'status'} className="mt-2 min-h-5 text-sm text-slate-600">{error || (done ? 'Playback completed.' : playing ? 'Audio is playing.' : startingUi ? 'Buffering audio…' : ready ? 'Ready to play.' : 'Preparing audio. You can press Play audio now.')}</p>
+    <div className="intro-mark"><Headphones className="ico" aria-hidden="true" /></div><h2>Listen carefully</h2>{guidance && <p className="audio-guidance">{guidance}</p>}<p className="muted center">The question will appear when the recording ends.</p>
+    <Button type="button" className="btn" disabled={busy || startingUi || playing || done || !!error} onClick={() => void play()}>{playing ? 'Listening…' : done ? 'Listened' : startingUi ? 'Starting…' : 'Play audio'}</Button>
+    <div className={`wave ${playing ? 'playing' : ''}`} aria-hidden="true">{Array.from({ length: 27 }, (_, index) => <i key={index} style={{ height: `${15 + 36 * Math.abs(Math.sin(index * 1.9))}px`, animationDelay: `${index % 7 * 70}ms` }} />)}</div>
+    <div role="progressbar" aria-label="Audio progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={duration ? Math.min(100, Math.round(elapsed / duration * 100)) : 0} className="audio-progress"><i style={{ width: duration ? `${Math.min(100, elapsed / duration * 100)}%` : '0%' }} /></div>
+    <div className="audio-time"><span>{Math.floor(elapsed / 60)}:{String(Math.floor(elapsed % 60)).padStart(2, '0')}</span><span>{duration !== null ? `${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}` : '—'}</span></div>
+    <p role={error ? 'alert' : 'status'} className="small">{error || (done ? 'Playback completed.' : playing ? 'Playing recording…' : startingUi ? 'Buffering audio…' : ready ? 'Ready to play.' : 'Preparing audio. You can press Play audio now.')}</p>
     {error && !hasStarted && retryAllowed && <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={retry}>Retry audio</Button>}
   </div>
 }

@@ -506,6 +506,7 @@
 }
 
 .learner-app .choice-grid.scale.reactions .option img.reaction-face{width:39px;height:39px}
+.learner-app .stimulus img.chc-stimulus-media,.learner-app .player .focus-stage img.chc-stimulus-media{width:100%;min-width:0;max-width:100%;height:auto;object-fit:contain}
 @media(min-width:760px) and (max-height:800px){
  .learner-app .choice-grid.scale.reactions .option img.reaction-face{width:35px;height:35px}
 }

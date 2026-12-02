@@ -2,7 +2,7 @@ import { choiceMedia } from '@/lib/assessment-media'
 import type { AssessmentMediaDto, AssessmentOptionGroupDto, AssessmentPerformanceStepDto, AssessmentPresentationDto } from '@/types/assessment'
 
 const visual = (item: AssessmentMediaDto) => item.mediaType === 'image' || item.mediaType === 'svg'
-const stimulus = (item: AssessmentMediaDto) => !item.optionId && (item.role === 'stimulus' || item.role === 'baseline') && visual(item)
+const stimulus = (item: AssessmentMediaDto) => !item.optionId && ['stimulus', 'supporting', 'baseline'].includes(item.role) && visual(item)
 const unique = (entries: AssessmentMediaDto[]) => {
   const bindings = new Set<string>()
   return entries.filter((item) => {

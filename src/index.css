@@ -177,7 +177,7 @@
 .learner-app .comparison img{width:100%;aspect-ratio:1.65;object-fit:contain;background:#fff}
 .learner-app .comparison figcaption{text-align:center;padding:10px;font-size:14px;font-weight:600;border-top:1px solid var(--border)}
 .learner-app .stimulus{background:white;border:1px solid var(--border);border-radius:12px;display:grid;place-items:center;min-height:160px;padding:20px;margin:0 auto 24px;width:100%;max-width:850px}
-.learner-app .stimulus img{max-width:100%;max-height:300px;object-fit:contain}
+.learner-app .stimulus img{width:100%;max-width:100%;max-height:300px;object-fit:contain}
 .learner-app .stimulus svg{max-width:100%;max-height:300px}
 .learner-app .stimulus.compact img{max-height:180px}
 .learner-app .phasebar{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:22px}
@@ -308,7 +308,7 @@
 .learner-app .reaction-face{width:39px;height:39px;stroke-width:1.7}
 .learner-app .choice-grid .option-state{top:7px;right:7px}
 .learner-app .comparison{--compare-height:min(31vh,248px);width:100%;max-width:none;margin:0 auto 15px;display:flex;align-items:flex-start;justify-content:center;gap:14px}
-.learner-app .comparison figure{flex:0 1 auto;width:min(calc((100% - 14px)/2),calc(var(--compare-height)*var(--picture-ratio,1.333)));border-radius:11px;overflow:hidden;margin:0}
+.learner-app .comparison figure{flex:1 1 0;min-width:0;width:calc((100% - 14px)/2);border-radius:11px;overflow:hidden;margin:0}
 .learner-app .comparison img{display:block;width:100%;height:auto;max-height:none;aspect-ratio:auto;object-fit:contain;border:0}
 .learner-app .comparison figcaption{padding:7px;font-size:14px;font-weight:550}
 .learner-app .choice-grid.illustrated{grid-template-columns:repeat(2,minmax(0,1fr));max-width:min(770px,100%);gap:12px}
@@ -437,7 +437,7 @@
  .learner-app .help-line{padding:8px 9px}
  .learner-app .hero-media{max-height:240px;max-width:100%}
  .learner-app .comparison{--compare-height:180px;gap:8px}
- .learner-app .comparison figure{width:min(calc((100% - 8px)/2),calc(var(--compare-height)*var(--picture-ratio,1.333)))}
+ .learner-app .comparison figure{width:calc((100% - 8px)/2)}
  .learner-app .comparison figcaption{font-size:12px}
  .learner-app .choice-grid.scale,.learner-app .choice-grid.scale.reactions,.learner-app .choice-grid.scale:not(.reactions):not(.compare-scale),.learner-app .choice-grid.compare-scale{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
  .learner-app .choice-grid.scale .option{min-height:58px}

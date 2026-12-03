@@ -18,7 +18,8 @@ export const chcStimulusMedia = (step: AssessmentPerformanceStepDto, media: Asse
   const current = bound && !(step.event === 'study' && step.stimulus?.studyPairs?.length) && !(bound.mediaId === step.stimulus?.tokenMedia?.mediaId && bound.url === step.stimulus?.tokenMedia?.url) && !bound.optionId && !['option', 'option_icon', 'option_image', 'palette', 'baseline'].includes(bound.role) && visual(bound) ? [bound] : []
   const useProjected = step.event !== 'acknowledgement' && !(step.event === 'study' && step.stimulus?.studyPairs?.length)
   const projected = useProjected ? media.filter(stimulus) : []
-  const tokens = [step.stimulus?.current, step.stimulus?.currentEvent?.token, ...(step.stimulus?.tokens ?? []), ...(step.stimulus?.rowA ?? []), ...(step.stimulus?.rowB ?? []), ...(step.stimulus?.studyPairs?.flatMap((pair) => [pair.cue, pair.target, ...(pair.targetSequence ?? [])]) ?? [])].filter((token): token is string => !!token)
+  const rowTokens = step.phase === 'study_row_A' ? step.stimulus?.rowA ?? [] : step.phase === 'study_row_B' ? step.stimulus?.rowB ?? [] : [...(step.stimulus?.rowA ?? []), ...(step.stimulus?.rowB ?? [])]
+  const tokens = [step.stimulus?.current, step.stimulus?.currentEvent?.token, ...(step.stimulus?.tokens ?? []), ...rowTokens, ...(step.stimulus?.studyPairs?.flatMap((pair) => [pair.cue, pair.target, ...(pair.targetSequence ?? [])]) ?? [])].filter((token): token is string => !!token)
   const tokenMedia = step.stimulus?.tokenBindings?.filter((binding) => tokens.includes(binding.token)).map((binding) => binding.media) ?? []
   return unique([...projected.filter((item) => !(item.mediaId === step.stimulus?.tokenMedia?.mediaId && item.url === step.stimulus?.tokenMedia?.url)), ...current, ...tokenMedia])
 }

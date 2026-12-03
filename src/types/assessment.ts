@@ -72,7 +72,7 @@ export type SubmitResponseDto = SubmitChoiceResponseDto | SubmitPerformanceRespo
 export type AssessmentOperationIntent =
   | { operation: 'submit'; response: AssessmentChoiceResponse }
   | { operation: 'submit'; response: AssessmentPerformanceResponse; observation?: ChcObservationInputDto }
-  | { operation: 'step'; observation: undefined; observations: ChcBatchObservationDto[] }
+  | { operation: 'step'; observations: ChcBatchObservationDto[]; observation?: never }
   | { operation: 'submit'; response: AssessmentPerformanceResponse; observations: ChcBatchObservationDto[] }
   | { operation: 'submit'; response: AssessmentCreativeResponse; observation?: CreativeObservationInputDto }
   | { operation: 'step'; observation: ChcObservationInputDto }

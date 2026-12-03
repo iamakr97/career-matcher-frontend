@@ -4,13 +4,33 @@ import { safeMediaUrl } from '@/lib/assessment-contract'
 // These resources belong to the currently issued question or activity batch.
 // A complete local blob avoids a second primary request after a fallback was prepared.
 const prepared = new Map<string, { source: string; resource: string }>()
+const owners = new Map<string, number>()
+const releases = new Map<string, number>()
 export const preparedMediaSource = (media: AssessmentMediaDto) => prepared.get(media.url)?.source
-export const retainPreparedMedia = (media: AssessmentMediaDto, source: string, resource: string) => { prepared.set(media.url, { source, resource }) }
+export const acquirePreparedMedia = (media: AssessmentMediaDto[]) => {
+  for (const url of new Set(media.map((item) => item.url))) {
+    const release = releases.get(url)
+    if (release !== undefined) { window.clearTimeout(release); releases.delete(url) }
+    owners.set(url, (owners.get(url) ?? 0) + 1)
+  }
+}
+export const retainPreparedMedia = (media: AssessmentMediaDto, source: string, resource: string) => {
+  const previous = prepared.get(media.url)
+  if (previous) { URL.revokeObjectURL(resource); return }
+  prepared.set(media.url, { source, resource })
+}
 export const releasePreparedMedia = (media: AssessmentMediaDto[]) => {
-  for (const item of media) {
-    const entry = prepared.get(item.url)
-    if (entry) URL.revokeObjectURL(entry.resource)
-    prepared.delete(item.url)
+  for (const url of new Set(media.map((item) => item.url))) {
+    const remaining = (owners.get(url) ?? 1) - 1
+    if (remaining > 0) { owners.set(url, remaining); continue }
+    owners.delete(url)
+    releases.set(url, window.setTimeout(() => {
+      releases.delete(url)
+      if (owners.has(url)) return
+      const entry = prepared.get(url)
+      if (entry) URL.revokeObjectURL(entry.resource)
+      prepared.delete(url)
+    }, 0))
   }
 }
 

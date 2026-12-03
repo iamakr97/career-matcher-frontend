@@ -80,15 +80,9 @@ export const useAssessmentSession = (assessmentId?: string) => {
         }
       } catch { marker = null }
     }
-    if (marker) {
-      const question = next.currentQuestion
-      if (question?.attemptId === marker.attemptId && question.currentStep === marker.boundaryStep) { setLocalRecovery(marker); setActivityStarted(true) }
-      else if (question?.attemptId !== marker.attemptId || question?.currentStep !== marker.boundaryStep) {
-        if (markerKey) { try { window.sessionStorage.removeItem(markerKey) } catch { /* Storage may be unavailable. */ } }
-        setLocalRecovery(null)
-        setActivityStarted(false)
-      }
-    }
+    if (marker && markerKey) { try { window.sessionStorage.removeItem(markerKey) } catch { /* Storage may be unavailable. */ } }
+    setLocalRecovery(null)
+    setActivityStarted(false)
     if (next.currentQuestion || next.phase === 'finalizing_scientific_results' || next.phase === 'report_failed' || next.phase === 'report_ready') { continuation.current = null; setHasContinuation(false) }
     if (!previous || previous.phase !== next.phase || previous.activeModel !== next.activeModel || previous.currentQuestion?.attemptId !== next.currentQuestion?.attemptId || previous.currentQuestion?.currentStep !== next.currentQuestion?.currentStep) setPollCount(0)
     return true
@@ -304,14 +298,14 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const markActivityStarted = (issued: AssessmentOperationBinding): boolean => {
     const accepted = current.current
     const question = accepted?.currentQuestion
-    if (!markerKey || !accepted || !question || issued.assessmentId !== accepted.assessmentId || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== accepted.stateRevision || question.interaction.kind !== 'performance' || !question.interaction.activity || question.interaction.activity.boundaryStep !== issued.step || question.recoveryRequired || pending.current || flight.current) return false
+    if (!accepted || !question || issued.assessmentId !== accepted.assessmentId || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== accepted.stateRevision || question.interaction.kind !== 'performance' || !question.interaction.activity || question.interaction.activity.boundaryStep !== issued.step || question.recoveryRequired || pending.current || flight.current) return false
     const marker: AssessmentLocalRecoveryMarker = { assessmentId: accepted.assessmentId, attemptId: question.attemptId, boundaryStep: question.interaction.activity.boundaryStep, stateRevision: accepted.stateRevision }
     try {
-      window.sessionStorage.setItem(markerKey, JSON.stringify(marker))
-      setLocalRecovery(null)
-      setActivityStarted(true)
-      return true
-    } catch { return false }
+      if (markerKey) window.sessionStorage.setItem(markerKey, JSON.stringify(marker))
+    } catch { /* Storage availability does not control the issued activity. */ }
+    setLocalRecovery(null)
+    setActivityStarted(true)
+    return true
   }
   const retrySaved = async () => { if (pending.current) { trace('replay', pending.current); await send(pending.current) } }
   const retryContinuation = async () => { if (continuation.current && continuationPhase(current.current)) { trace('continuation replay', continuation.current); await send(continuation.current) } }

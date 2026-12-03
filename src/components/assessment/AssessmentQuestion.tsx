@@ -6,7 +6,7 @@ import { ChcQuestion } from '@/components/assessment/chc/ChcQuestion'
 import { PisaQuestion } from '@/components/assessment/pisa/PisaQuestion'
 import { Button } from '@/components/ui/button'
 import { Info } from 'lucide-react'
-import { choiceMedia, preloadMedia, releasePreparedMedia } from '@/lib/assessment-media'
+import { acquirePreparedMedia, choiceMedia, preloadMedia, preparedMediaSource, releasePreparedMedia } from '@/lib/assessment-media'
 import type { OperationOutcome } from '@/hooks/useAssessmentSession'
 import type { AssessmentOperationIntent, AssessmentQuestionDto } from '@/types/assessment'
 
@@ -36,12 +36,15 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
     let active = true
     const cancelers = new Set<() => void>()
     const assets = [...new Map(questionMedia.map((item) => [`${item.mediaType}:${item.url}`, item])).values()]
+    acquirePreparedMedia(assets)
     void Promise.all(assets.map((item) => preloadMedia(item, cancelers))).then((ready) => { if (active) setPrepared({ key: mediaKey, state: ready.every(Boolean) ? 'ready' : 'failed' }) })
     return () => { active = false; for (const cancel of cancelers) cancel(); releasePreparedMedia(assets) }
   }, [interaction.kind, mediaKey, prepareAttempt, questionMedia])
+  const immediatelyReady = questionMedia.every((item) => !!preparedMediaSource(item))
+  const preparationState = immediatelyReady ? 'ready' : prepared?.key === mediaKey ? prepared.state : 'loading'
   const missingStimulus = missingComparison || interaction.kind === 'choice' && !meaningfulPrompt && stimulus.length === 0
   const [readiness, setReadiness] = useState<Record<string, MediaReadiness>>(() => Object.fromEntries(stimulus.map((item) => [item.mediaId, 'loading' as const])))
-  useEffect(() => { if (interaction.kind === 'choice' && prepared?.key === mediaKey && prepared.state === 'ready') heading.current?.focus({ preventScroll: true }) }, [assessmentId, question.attemptId, interaction.kind, prepared, mediaKey])
+  useEffect(() => { if (interaction.kind === 'choice' && preparationState === 'ready') heading.current?.focus({ preventScroll: true }) }, [assessmentId, question.attemptId, interaction.kind, preparationState])
   const availability = (id: string, _ready: boolean, next: MediaReadiness) => setReadiness((old) => old[id] === next ? old : { ...old, [id]: next })
   const allRequiredReady = requiredStimulus.every((item) => readiness[item.mediaId] === 'ready')
   const requiredFailed = requiredStimulus.some((item) => readiness[item.mediaId] === 'failed')
@@ -50,7 +53,7 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   if (question.recoveryRequired) {
     return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-7"><p className="mb-3 text-sm text-slate-700">This activity needs recovery, but the service has not supplied a resumable operation.</p>{!locked && <AssessmentStatus title="Response recovery needed" description="Check the current state before continuing." onCheck={onCheck} busy={busy} />}</section>
   }
-  if (interaction.kind === 'choice' && (prepared?.key !== mediaKey || prepared.state !== 'ready')) return <div className="min-h-32" role={prepared?.state === 'failed' ? 'alert' : 'status'}>{prepared?.state === 'failed' ? <><p>Required question media could not be prepared.</p><Button type="button" variant="outline" className="mt-3" onClick={() => setPrepareAttempt((value) => value + 1)}>Retry media</Button></> : <p>Preparing question materials…</p>}</div>
+  if (interaction.kind === 'choice' && preparationState !== 'ready') return <div className="min-h-32" role={preparationState === 'failed' ? 'alert' : 'status'}>{preparationState === 'failed' ? <><p>Required question media could not be prepared.</p><Button type="button" variant="outline" className="mt-3" onClick={() => setPrepareAttempt((value) => value + 1)}>Retry media</Button></> : <p>Preparing question materials…</p>}</div>
   const primary = question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'
   const distinctHelper = question.helperText && ![primary, question.description, question.presentation.title, question.instructions].some((item) => same(question.helperText, item))
   const pisaConstraints = interaction.kind === 'constructed_activity' ? interaction.editor.constraints?.filter((item) => ![primary, question.description, question.presentation.title, question.instructions, question.helperText].some((shown) => same(item, shown))) ?? [] : []

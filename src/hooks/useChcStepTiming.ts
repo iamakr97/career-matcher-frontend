@@ -1,25 +1,37 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
-export const useChcStepTiming = (durationMs: number | null, enabled: boolean, onExpire: (elapsedMs: number) => void) => {
+export const useChcStepTiming = (durationMs: number | null, enabled: boolean, onExpire: (elapsedMs: number) => void, stepKey?: string) => {
   const startedAt = useRef<number | null>(null)
   const deadline = useRef<number | null>(null)
   const finishedElapsed = useRef<number | null>(null)
   const fired = useRef(false)
   const stopped = useRef(false)
+  const currentStep = useRef(stepKey)
   const callback = useRef(onExpire)
   const [remainingMs, setRemainingMs] = useState<number | null>(durationMs)
   const [started, setStarted] = useState(false)
+  useLayoutEffect(() => {
+    currentStep.current = stepKey
+    startedAt.current = null
+    deadline.current = null
+    finishedElapsed.current = null
+    fired.current = false
+    stopped.current = false
+    setRemainingMs(durationMs)
+    setStarted(false)
+  }, [stepKey, durationMs])
   useEffect(() => { callback.current = onExpire }, [onExpire])
   useEffect(() => {
     if (!enabled || durationMs !== null && (!Number.isFinite(durationMs) || durationMs < 0) || stopped.current || fired.current) return
+    const scheduledStep = stepKey
     let firstFrame = 0
     let secondFrame = 0
     let interval = 0
     let timeout = 0
     let scheduled = false
     const tick = () => {
-      if (stopped.current || fired.current || deadline.current === null || startedAt.current === null) return
+      if (currentStep.current !== scheduledStep || stopped.current || fired.current || deadline.current === null || startedAt.current === null) return
       const now = performance.now()
       const remaining = Math.max(0, deadline.current - now)
       setRemainingMs(remaining)
@@ -30,7 +42,7 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
       }
     }
     const schedule = () => {
-      if (stopped.current || fired.current || scheduled) return
+      if (currentStep.current !== scheduledStep || stopped.current || fired.current || scheduled) return
       scheduled = true
       if (startedAt.current === null) {
         flushSync(() => setStarted(true))
@@ -45,7 +57,7 @@ export const useChcStepTiming = (durationMs: number | null, enabled: boolean, on
     }
     firstFrame = window.requestAnimationFrame(() => { secondFrame = window.requestAnimationFrame(schedule) })
     return () => { window.cancelAnimationFrame(firstFrame); window.cancelAnimationFrame(secondFrame); window.clearInterval(interval); window.clearTimeout(timeout) }
-  }, [durationMs, enabled])
+  }, [durationMs, enabled, stepKey])
   const elapsedMs = () => finishedElapsed.current ?? (startedAt.current === null ? null : Math.max(0, performance.now() - startedAt.current))
   const stop = () => {
     if (stopped.current) return

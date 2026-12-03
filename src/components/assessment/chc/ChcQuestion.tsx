@@ -43,8 +43,8 @@ const useChcVisualReadiness = (step: AssessmentPerformanceStepDto, question: Ass
   const rawAssets = [...required, ...(showOptions && group ? choiceMedia({ ...question.presentation, options: [group] }, group).options.flatMap(({ media }) => media.filter((item) => item.mediaType === 'image' || item.mediaType === 'svg')) : [])]
   const identities = new Map<string, string>()
   const conflict = rawAssets.some((item) => { const previous = identities.get(item.mediaId); identities.set(item.mediaId, item.url); return previous !== undefined && previous !== item.url })
-  const mediaReady = required.every((item) => values[resourceKey(item)] === 'ready')
-  const mediaFailed = required.some((item) => !preparedMediaSource(item) && values[resourceKey(item)] === 'failed')
+  const mediaReady = required.every((item) => values[resourceKey(item)] !== 'failed' && (!!preparedMediaSource(item) || values[resourceKey(item)] === 'ready'))
+  const mediaFailed = required.some((item) => values[resourceKey(item)] === 'failed')
   const availability = (id: string, url: string, status: MediaReadiness) => {
     if (currentStep.current !== stepKey || attemptRef.current !== mediaAttempt || !required.some((item) => item.mediaId === id && item.url === url)) return
     const key = `${id}:${url}`
@@ -114,7 +114,7 @@ const ChcStaticQuestion = ({ question, step, busy, locked, onSubmit, onCheck }: 
   })
   const failed = visuals.mediaFailed
   const unavailable = invalid || visuals.conflict
-  if (preload.state === 'loading') return <div role="status" className="min-h-32 text-sm text-slate-600">Preparing question materials…</div>
+  if (preload.state === 'loading') return null
   if (preload.state === 'failed') return <div role="alert" className="min-h-32 space-y-3"><p>Required question media could not be prepared.</p><Button type="button" variant="outline" onClick={preload.retry}>Retry media</Button></div>
   return <div className="min-w-0">
     {(primary || extras.length > 0) && <div className="question-head">{primary && <h2 className="prompt-flow whitespace-pre-wrap">{primary}</h2>}{extras.map((value) => value === question.helperText ? <div key={value} className="help-line"><Info className="ico" aria-hidden="true" /><p className="whitespace-pre-wrap">{value}</p></div> : <p key={value} className={value === question.description ? 'context whitespace-pre-wrap' : 'instructions whitespace-pre-wrap'}>{value}</p>)}</div>}
@@ -275,14 +275,14 @@ const ChcNativeStep = ({ question, step, busy, locked, onSubmit, onCheck, onLoca
   const practiceAnswerLabel = practiceAnswer?.text?.trim() || practiceAnswer?.value?.trim() || practiceAnswer?.values?.join(' · ') || practiceAnswer?.pair?.join(' · ')
   const phaseName = step.event === 'practice' && step.practiceRound !== undefined ? `Practice · ${step.practiceRound}` : step.event === 'response' ? step.taskMode === 'static_choice' ? timing.requiresElapsedMs ? 'Activity in progress' : '' : step.unitIndex !== null && step.unitCount !== null ? `Round ${step.unitIndex} of ${step.unitCount}` : 'Recall phase' : step.event === 'study' ? step.phase === 'study_card_A' ? 'Study Card A' : step.phase === 'study_card_B' ? 'Study Card B' : step.phase === 'study_row_A' ? 'Study Row A' : step.phase === 'study_row_B' ? 'Study Row B' : s?.currentEvent ? 'Watch the rows' : step.taskMode === 'visual_memory' && !sequential ? 'Study the picture' : s?.studyText || s?.studyFacts?.length || s?.studyPairs?.length ? 'Study the information' : 'Watch carefully' : step.event === 'cue' ? 'Watch the rule' : step.event === 'interference' ? 'Short activity' : step.event === 'retention' || step.event === 'hide' ? 'Please wait' : ''
   const displayTime = remainingMs !== null ? Math.max(0, Math.ceil(remainingMs / 1000)) : null
-  if (preload.state === 'loading') return <div role="status" className="min-h-32 text-sm text-slate-600">Preparing question materials…</div>
+  if (preload.state === 'loading') return null
   if (preload.state === 'failed') return <div role="alert" className="min-h-32 space-y-3"><p>Required question media could not be prepared.</p><Button type="button" variant="outline" onClick={preload.retry}>Retry media</Button></div>
   return <div className="player min-w-0">
     <div className="phasebar"><span className="phase-name">{phaseName || '\u00a0'}</span>{displayTime !== null && !obscured && started ? <div className="time-chip" role="timer"><strong>{String(Math.floor(displayTime / 60)).padStart(2, '0')}:{String(displayTime % 60).padStart(2, '0')}</strong><span>Time remaining</span></div> : step.event === 'response' && timing.requiresElapsedMs && started && <div className="time-chip" role="timer"><strong>{String(Math.floor(elapsedDisplay / 60)).padStart(2, '0')}:{String(elapsedDisplay % 60).padStart(2, '0')}</strong><span>Elapsed time</span></div>}</div>
-    {!['playback', 'hide', 'retention'].includes(step.event) && (primary || extras.length > 0) && <div className="question-head">{primary && <h2 className="prompt-flow whitespace-pre-wrap">{primary}</h2>}{!step.exposureGap && extras.map((value) => value === question.helperText ? <div key={value} className="help-line"><Info className="ico" aria-hidden="true" /><p className="whitespace-pre-wrap">{value}</p></div> : <p key={value} className={value === question.description ? 'context whitespace-pre-wrap' : 'instructions whitespace-pre-wrap'}>{value}</p>)}</div>}
+    {(primary || extras.length > 0) && <div className="question-head">{primary && <h2 className="prompt-flow whitespace-pre-wrap">{primary}</h2>}{extras.map((value) => value === question.helperText ? <div key={value} className="help-line"><Info className="ico" aria-hidden="true" /><p className="whitespace-pre-wrap">{value}</p></div> : <p key={value} className={value === question.description ? 'context whitespace-pre-wrap' : 'instructions whitespace-pre-wrap'}>{value}</p>)}</div>}
     {ruleContext && step.event === 'response' && step.responseKind === 'filtered_ordered' && ![primary, ...extras].some((value) => sameText(value, ruleContext)) && <p className="mb-3 rounded-[10px] border border-slate-200 bg-blue-50 p-3 text-sm font-medium text-slate-800">{ruleContext}</p>}
     {step.unitIndex !== null && step.unitCount !== null && !phaseName.startsWith('Round ') && <p className="mt-3 text-sm text-slate-500">Part {step.unitIndex} of {step.unitCount}</p>}
-    {obscured ? <div aria-label="Activity material hidden" className="mt-3 min-h-32 rounded-lg border border-slate-200 bg-slate-50" /> : !missingDomain && <div className={protectedStep && step.event !== 'playback' && !started ? 'invisible' : undefined} aria-hidden={protectedStep && step.event !== 'playback' && !started}><ChcStimulus step={step} media={question.presentation.media} visible questionText={question.questionText} mediaAttempt={visuals.mediaAttempt} onMediaAvailability={visuals.availability} /></div>}
+    {obscured ? <div className="mt-3 grid w-full min-w-0 gap-3"><div className="focus-stage" aria-label="Stimulus concealed" /></div> : !missingDomain && <div className={protectedStep && step.event !== 'playback' && !started ? 'invisible' : undefined} aria-hidden={protectedStep && step.event !== 'playback' && !started}><ChcStimulus step={step} media={question.presentation.media} visible questionText={question.questionText} mediaAttempt={visuals.mediaAttempt} onMediaAvailability={visuals.availability} /></div>}
     {!obscured && !missingDomain && showOptions && group && <div className={protectedStep && step.event !== 'playback' && !started ? 'invisible' : undefined} aria-hidden={protectedStep && step.event !== 'playback' && !started}><ChcResponseControls key={step.stepId} step={step} group={group} media={question.presentation.media} busy={busy || locked || saving} localLocked={!!practiceSelection || visuals.mediaFailed || protectedStep && step.event !== 'playback' && !started || step.event === 'response' && isExpired()} localPractice={canLocalStep && step.event === 'practice'} mediaReady={visuals.mediaReady && presentationReady} presentationOnly={step.event === 'presentation'} mediaAttempt={visuals.mediaAttempt} onAnswer={answer} onMediaAvailability={visuals.availability} /></div>}
     {practiceSelection && <><div className={`notice mt-4 ${practiceCorrect ? 'success' : step.practiceCorrectOptionId ? 'error' : ''}`} role="status"><Info className="ico" aria-hidden="true" /><div><strong>{step.practiceCorrectOptionId ? practiceCorrect ? 'That’s right.' : 'Not quite.' : 'Practice response recorded.'}</strong><p>{practiceCorrect ? 'Continue to the next step.' : practiceAnswerLabel ? `The intended practice answer is ${practiceAnswerLabel}.` : 'Continue to the next step.'}</p></div></div><div className="question-actions"><Button type="button" className="btn" disabled={busy || locked || saving} onClick={continuePractice}>{saving || busy ? <span className="spinner" aria-hidden="true" /> : null}Continue</Button></div></>}
     {!obscured && !missingDomain && (step.event === 'response' || step.event === 'interference') && step.responseKind !== null && !group && <div className={protectedStep && !started ? 'invisible' : undefined} aria-hidden={protectedStep && !started}><ChcResponseControls key={step.stepId} step={step} media={question.presentation.media} busy={busy || locked || saving || visuals.mediaFailed || protectedStep && !started} mediaReady={visuals.mediaReady} onAnswer={answer} onOrderChange={(tokens) => { fillerOrder.current = tokens }} onMediaAvailability={visuals.availability} /></div>}
@@ -331,6 +331,7 @@ const useBatchMediaReadiness = (activity: AssessmentPerformanceActivityDto | Ass
     for (const item of assets) {
       byUrl.set(`${item.mediaType}:${item.url}:${item.fallback?.mediaType ?? ''}:${item.fallback?.url ?? ''}`, item)
     }
+    if (byUrl.size === 0 || byUrl.size > 0 && [...byUrl.values()].every((item) => !!preparedMediaSource(item))) return
     void Promise.all([...byUrl.values()].map((item) => preloadMedia(item, cancelers))).then((readiness) => {
       if (active) setResult({ key, attempt, ready: readiness.every(Boolean) })
     })
@@ -340,6 +341,11 @@ const useBatchMediaReadiness = (activity: AssessmentPerformanceActivityDto | Ass
 }
 
 const noIssuedTiming = (step: AssessmentPerformanceActivityStepDto): boolean => !step.timing.requiresElapsedMs && step.timing.studyExposureMs === null && step.timing.perTokenExposureMs === null && step.timing.interTokenGapMs === null && step.timing.retentionDelayMs === null && step.timing.ruleCueExposureMs === null && step.timing.interferenceDurationMs === null && step.timing.responseWindowMs === null && step.timing.interUnitGapMs === null
+const issuedSymbol = (step: AssessmentPerformanceActivityStepDto) => {
+  const stimulus = step.stimulus
+  if (!stimulus || Number(!!stimulus.current) + (stimulus.tokens?.length ?? 0) !== 1) return null
+  return stimulus.current ?? stimulus.tokens?.[0] ?? null
+}
 const isDirectBatchChoice = (activity: AssessmentPerformanceActivityDto): boolean => {
   if (activity.checkpoint !== 'final' || activity.practiceFeedback || activity.practiceRequirements || activity.steps.length !== 2) return false
   const [presentation, response] = activity.steps
@@ -352,14 +358,16 @@ const coordinatedTwoBack = (question: AssessmentQuestionDto, steps: AssessmentPe
   const study = steps[index]
   const presentation = steps[index + 1]
   const response = steps[index + 2]
-  if (!study || !presentation || !response || study.taskMode !== 'visual_memory' || study.event !== 'study' || study.exposureGap || !resolveChcStepTiming(question, study).sequential || !study.stimulus?.current || !study.stimulus.tokenBindings?.some((binding) => binding.token === study.stimulus?.current) || !study.timing.perTokenExposureMs || presentation.event !== 'presentation' || !presentation.unitId || study.unitId !== null && study.unitId !== presentation.unitId || presentation.unitId !== response.unitId || response.event !== 'response' || response.responseKind !== 'option' || !response.timing.requiresElapsedMs || !response.timing.responseWindowMs || !noIssuedTiming(presentation)) return false
+  const symbolToken = study && issuedSymbol(study)
+  const studyTiming = study && resolveChcStepTiming(question, study)
+  if (!study || !presentation || !response || study.taskMode !== 'visual_memory' || study.event !== 'study' || study.exposureGap || !studyTiming?.valid || !studyTiming.sequential || !symbolToken || !study.stimulus?.tokenBindings?.some((binding) => binding.token === symbolToken) || !study.timing.perTokenExposureMs || presentation.event !== 'presentation' || !presentation.unitId || study.unitId !== null && study.unitId !== presentation.unitId || presentation.unitId !== response.unitId || response.event !== 'response' || response.responseKind !== 'option' || response.taskMode !== study.taskMode || presentation.taskMode !== study.taskMode || response.questionType !== study.questionType || presentation.questionType !== study.questionType || !resolveChcStepTiming(question, response).valid || !resolveChcStepTiming(question, presentation).valid || presentation.responseKind !== null || presentation.timing.responseWindowMs !== null || presentation.timing.requiresElapsedMs || !response.optionGroupId && !response.stimulus?.optionGroup && response.presentation.options.length !== 1) return false
   const group = groupFor({ ...question, presentation: response.presentation }, response)
-  const symbol = study.stimulus.tokenBindings.find((binding) => binding.token === study.stimulus?.current)?.media
+  const symbol = study.stimulus.tokenBindings.find((binding) => binding.token === symbolToken)?.media
   return !!symbol && chcStimulusMedia(study, study.presentation.media).every((item) => item.mediaId === symbol.mediaId && item.url === symbol.url) && !!group && group.choices.length === 2 && chcResponseAvailable(response, group) && !response.stimulus?.current && !response.stimulus?.currentEvent
 }
 
-interface TwoBackProps { question: AssessmentQuestionDto; study: AssessmentPerformanceActivityStepDto; presentation: AssessmentPerformanceActivityStepDto; response: AssessmentPerformanceActivityStepDto; group: AssessmentOptionGroupDto; onComplete: (observations: ChcBatchObservationDto[]) => void; onFailure: (reason: string) => void }
-const TwoBackRound = ({ question, study, presentation, response, group, onComplete, onFailure }: TwoBackProps) => {
+interface TwoBackProps { question: AssessmentQuestionDto; study: AssessmentPerformanceActivityStepDto; presentation: AssessmentPerformanceActivityStepDto; response: AssessmentPerformanceActivityStepDto; group: AssessmentOptionGroupDto; busy: boolean; onComplete: (observations: ChcBatchObservationDto[]) => void; onFailure: (reason: string) => void }
+const TwoBackRound = ({ question, study, presentation, response, group, busy, onComplete, onFailure }: TwoBackProps) => {
   const callbacks = useRef({ onComplete, onFailure })
   useEffect(() => { callbacks.current = { onComplete, onFailure } }, [onComplete, onFailure])
   const startedAt = useRef<number | null>(null)
@@ -367,57 +375,74 @@ const TwoBackRound = ({ question, study, presentation, response, group, onComple
   const answer = useRef<{ optionId: string; elapsedMs: number } | null>(null)
   const omission = useRef<number | null>(null)
   const finished = useRef(false)
+  const currentRound = useRef(study.stepId)
   const [readyMedia, setReadyMedia] = useState<Record<string, MediaReadiness>>({})
   const [visible, setVisible] = useState(false)
   const [symbolVisible, setSymbolVisible] = useState(true)
   const [responseClosed, setResponseClosed] = useState(false)
-  const symbolMedia = study.stimulus?.tokenBindings?.find((binding) => binding.token === study.stimulus?.current)?.media
+  useLayoutEffect(() => {
+    currentRound.current = study.stepId
+    startedAt.current = null
+    exposure.current = null
+    answer.current = null
+    omission.current = null
+    finished.current = false
+    setVisible(false)
+    setSymbolVisible(true)
+    setResponseClosed(false)
+  }, [study.stepId])
+  const symbolMedia = study.stimulus?.tokenBindings?.find((binding) => binding.token === issuedSymbol(study))?.media
   const requiredMedia = [...(symbolMedia ? [symbolMedia] : []), ...choiceMedia({ ...response.presentation, options: [group] }, group).options.flatMap(({ media }) => media.filter((item) => item.mediaType === 'image' || item.mediaType === 'svg'))]
-  const mediaFailed = requiredMedia.some((item) => !preparedMediaSource(item) && readyMedia[resourceKey(item)] === 'failed')
-  const mediaReady = requiredMedia.every((item) => readyMedia[resourceKey(item)] === 'ready')
+  const mediaFailed = requiredMedia.some((item) => readyMedia[resourceKey(item)] === 'failed')
+  const mediaReady = requiredMedia.every((item) => readyMedia[resourceKey(item)] !== 'failed' && (!!preparedMediaSource(item) || readyMedia[resourceKey(item)] === 'ready'))
   const onMediaAvailability = (id: string, url: string, readiness: MediaReadiness) => setReadyMedia((old) => old[`${id}:${url}`] === readiness ? old : { ...old, [`${id}:${url}`]: readiness })
   const finish = useCallback(() => {
-    if (finished.current || exposure.current === null || (!answer.current && omission.current === null)) return
+    if (currentRound.current !== study.stepId || finished.current || exposure.current === null || (!answer.current && omission.current === null)) return
     const elapsedMs = answer.current?.elapsedMs ?? omission.current
     if (elapsedMs === null) return
     finished.current = true
     const unitId = response.unitId
     if (!unitId) { callbacks.current.onFailure('The scored unit identity was lost.'); return }
-    const unitResponse: ChcUnitResponse = answer.current ? { unitId, state: 'submitted', response: { kind: 'option', optionId: answer.current.optionId }, elapsedMs } : { unitId, state: 'omitted', elapsedMs }
+    const measured = response.timing.requiresElapsedMs || response.timing.responseWindowMs !== null
+    const unitResponse: ChcUnitResponse = answer.current ? { unitId, state: 'submitted', response: { kind: 'option', optionId: answer.current.optionId }, ...(measured ? { elapsedMs } : {}) } : { unitId, state: 'omitted', ...(measured ? { elapsedMs } : {}) }
     callbacks.current.onComplete([
       { stepId: study.stepId, event: 'study', ...(study.unitId ? { unitId: study.unitId } : {}), observedDurationMs: exposure.current },
       { stepId: presentation.stepId, event: 'presentation', unitId },
-      { stepId: response.stepId, event: 'response', unitId, unitResponse, observedElapsedMs: elapsedMs },
+      { stepId: response.stepId, event: 'response', unitId, unitResponse, ...(measured ? { observedElapsedMs: elapsedMs } : {}) },
     ])
-  }, [study.stepId, study.unitId, presentation.stepId, response.stepId, response.unitId])
+  }, [study.stepId, study.unitId, presentation.stepId, response.stepId, response.unitId, response.timing.requiresElapsedMs, response.timing.responseWindowMs])
   useEffect(() => {
     if (!mediaReady || mediaFailed) return
+    const issuedStep = study.stepId
     let exposureTimer = 0
     let responseTimer = 0
     const frame = window.requestAnimationFrame(() => {
+      if (currentRound.current !== issuedStep) return
       flushSync(() => setVisible(true))
       const onset = performance.now()
       startedAt.current = onset
       exposureTimer = window.setTimeout(() => {
+        if (currentRound.current !== issuedStep) return
         exposure.current = performance.now() - onset
         setSymbolVisible(false)
         finish()
       }, study.timing.perTokenExposureMs ?? 0)
-      responseTimer = window.setTimeout(() => {
+      if (response.timing.responseWindowMs !== null) responseTimer = window.setTimeout(() => {
+        if (currentRound.current !== issuedStep) return
         setResponseClosed(true)
         if (!answer.current) {
           if (!response.omissionAllowed) { callbacks.current.onFailure('The response deadline expired without a permitted omission.'); return }
           omission.current = performance.now() - onset
         }
         finish()
-      }, response.timing.responseWindowMs ?? 0)
+      }, response.timing.responseWindowMs)
     })
     return () => { window.cancelAnimationFrame(frame); window.clearTimeout(exposureTimer); window.clearTimeout(responseTimer) }
-  }, [study.timing.perTokenExposureMs, response.timing.responseWindowMs, response.omissionAllowed, finish, mediaReady, mediaFailed])
+  }, [study.stepId, study.timing.perTokenExposureMs, response.timing.responseWindowMs, response.omissionAllowed, finish, mediaReady, mediaFailed])
   useEffect(() => { if (mediaFailed) callbacks.current.onFailure('Required symbol artwork failed before visible onset.') }, [mediaFailed])
   const choose = (value: ChcInputResponse): Promise<OperationOutcome> => {
     const onset = startedAt.current
-    if (value.kind !== 'option' || onset === null || answer.current || omission.current !== null || responseClosed || finished.current) return Promise.resolve('not_sent')
+    if (currentRound.current !== study.stepId || value.kind !== 'option' || onset === null || answer.current || omission.current !== null || responseClosed || finished.current) return Promise.resolve('not_sent')
     const elapsedMs = performance.now() - onset
     if (elapsedMs <= 0) { callbacks.current.onFailure('Response timing could not be measured.'); return Promise.resolve('not_sent') }
     answer.current = { optionId: value.optionId, elapsedMs }
@@ -426,7 +451,7 @@ const TwoBackRound = ({ question, study, presentation, response, group, onComple
     return Promise.resolve('accepted')
   }
   const prompt = response.questionText?.trim() || response.presentation.title?.trim() || question.questionText?.trim()
-  return <div className="player"><div className="phasebar"><span className="phase-name">{response.unitIndex !== null && response.unitCount !== null ? `Round ${response.unitIndex} of ${response.unitCount}` : 'Activity in progress'}</span></div>{prompt && <div className="question-head center"><h2>{prompt}</h2></div>}<div className={visible ? undefined : 'invisible'}><div className="focus-stage" aria-label="Current symbol">{symbolVisible && symbolMedia && <span className="shape-token"><AssessmentMedia media={symbolMedia} variant="chc-stimulus" alt="Current symbol" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(symbolMedia.mediaId, symbolMedia.url, readiness)} /></span>}</div><ChcResponseControls step={response} group={group} media={response.presentation.media} busy={!visible || responseClosed} mediaReady={mediaReady} onAnswer={choose} onMediaAvailability={onMediaAvailability} /></div></div>
+  return <div className="player"><div className="phasebar"><span className="phase-name">{response.unitIndex !== null && response.unitCount !== null ? `Round ${response.unitIndex} of ${response.unitCount}` : 'Activity in progress'}</span></div>{prompt && <div className="question-head center"><h2>{prompt}</h2>{response.instructions && <p className="instructions whitespace-pre-wrap">{response.instructions}</p>}</div>}<div className={visible ? undefined : 'invisible'}><div className="focus-stage" aria-label="Current symbol">{symbolVisible && symbolMedia && <span className="shape-token"><AssessmentMedia media={symbolMedia} variant="chc-stimulus" alt="Current symbol" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(symbolMedia.mediaId, symbolMedia.url, readiness)} /></span>}</div><ChcResponseControls key={response.stepId} step={response} group={group} media={response.presentation.media} busy={busy || !visible || responseClosed} mediaReady={mediaReady} onAnswer={choose} onMediaAvailability={onMediaAvailability} /></div></div>
 }
 
 interface BatchProps extends Omit<Props, 'step' | 'onLocalIntent' | 'onLocalFailure' | 'onLocalPresentationReady'> { activity: AssessmentPerformanceActivityDto }
@@ -603,9 +628,13 @@ const BatchExecutor = ({ assessmentId, stateRevision, question, activity, busy, 
   if (question.recoveryRequired || localRecoveryRequired) return <div className="mt-5 space-y-3" role="alert"><p>{localRecoveryRequired ? 'This activity was started on this device but has no resumable state from the service.' : 'This activity needs recovery, but the service has not supplied a resumable operation.'}</p><Button type="button" variant="outline" disabled={busy || locked} onClick={onCheck}>Check current state</Button></div>
   if (uncoordinatedOverlap) return <div className="mt-5 space-y-3" role="alert"><p>The issued symbol exposure and scored response must overlap, but this activity player cannot safely coordinate both observations. This activity has not started.</p><Button type="button" variant="outline" disabled={busy || locked} onClick={onCheck}>Check current state</Button></div>
   if (activity.steps.some(missingGraphicalTokenBinding)) return <div className="mt-5 space-y-3" role="alert"><p>This activity has no issued individual artwork for its graphical tokens. It has not started.</p><Button type="button" variant="outline" disabled={busy || locked} onClick={onCheck}>Check current state</Button></div>
-  if (preload.state === 'loading') return <div role="status" className="mt-5 min-h-32 text-sm text-slate-600">Preparing activity materials…</div>
+  if (preload.state === 'loading') return null
   if (preload.state === 'failed' && !started) return <div role="alert" className="mt-5 space-y-3"><p>Required activity media could not be prepared. Retry before starting.</p><Button type="button" variant="outline" disabled={busy || locked} onClick={preload.retry}>Retry media</Button></div>
-  if (gapTarget) return <div className="mt-5 min-h-40 rounded-[10px] border border-slate-200 bg-slate-50" role="status" aria-label="Brief pause between responses" />
+  if (gapTarget) {
+    const previous = activity.steps[gapTarget.index - 1]
+    const prompt = previous?.questionText ?? activity.introduction.questionText ?? question.questionText
+    return <div className="player min-w-0"><div className="phasebar"><span className="phase-name">Activity in progress</span></div>{prompt && <div className="question-head"><h2 className="prompt-flow whitespace-pre-wrap">{prompt}</h2>{(previous?.instructions ?? activity.introduction.instructions ?? question.instructions) && <p className="instructions whitespace-pre-wrap">{previous?.instructions ?? activity.introduction.instructions ?? question.instructions}</p>}</div>}<div className="mt-3 grid w-full min-w-0 gap-3"><div className="focus-stage" aria-label="Stimulus concealed" /></div></div>
+  }
   if (!activeStep || !started && !directChoice) {
     if (activity.checkpoint === 'final' && activity.practiceFeedback) return <section className="practice-result"><span className="result-icon ok"><Check className="ico" aria-hidden="true" /></span><h1>Practice complete</h1><p>You have finished the practice. Use the same rule in the activity.</p><div className="task-start"><Button type="button" className="btn" disabled={busy || locked || preload.state !== 'ready'} onClick={start}>Start activity <Play className="ico" aria-hidden="true" /></Button></div></section>
     const intro = activity.introduction
@@ -626,19 +655,18 @@ const BatchExecutor = ({ assessmentId, stateRevision, question, activity, busy, 
   const step = activeStep
   if (question.interaction.kind !== 'performance') return <p role="alert">This issued activity is unavailable.</p>
   if (failedReason && !checkpointComplete) return <div className="player" role="alert"><div className="phasebar"><span className="phase-name">Activity unavailable</span></div><p>{failedReason}</p><div className="question-actions"><Button type="button" disabled={busy || locked} onClick={restart}>Restart activity</Button><Button type="button" variant="outline" disabled={busy || locked} onClick={onCheck}>Check current state</Button></div></div>
-  if ((failedReason || submitting || submitted) && coordinatedTwoBack(question, activity.steps, activeIndex)) return <div className="player" role={failedReason ? 'alert' : 'status'}><div className="phasebar"><span className="phase-name">Activity response</span></div>{failedReason && <><p>{failedReason}</p><div className="question-actions"><Button type="button" variant="outline" disabled={busy || locked} onClick={onCheck}>Check current state</Button>{checkpointOutcome !== 'uncertain' && <Button type="button" disabled={busy || locked} onClick={restart}>Restart activity</Button>}</div></>}</div>
   if (coordinatedTwoBack(question, activity.steps, activeIndex)) {
     const presentation = activity.steps[activeIndex + 1]
     const response = activity.steps[activeIndex + 2]
     const group = groupFor({ ...question, presentation: response.presentation }, response)
-    if (presentation && response && group) return <TwoBackRound key={`${runKey}:${run}:${step.stepId}`} question={question} study={step} presentation={presentation} response={response} group={group} onComplete={(observations) => recordTwoBack(activeIndex, observations, run)} onFailure={(reason) => { if (runGeneration.current === run) failActivity(reason) }} />
+    if (presentation && response && group) return <><TwoBackRound key={`${runKey}:${run}`} question={question} study={step} presentation={presentation} response={response} group={group} busy={busy || locked || submitting || submitted || !!failedReason} onComplete={(observations) => recordTwoBack(activeIndex, observations, run)} onFailure={(reason) => { if (runGeneration.current === run) failActivity(reason) }} />{submitting && <p role="status" className="mt-3 text-sm text-slate-600">Saving your responses…</p>}{failedReason && <div role="alert" className="mt-4 space-y-3"><p>{failedReason}</p><div className="question-actions"><Button type="button" variant="outline" disabled={busy || locked} onClick={onCheck}>Check current state</Button>{checkpointOutcome !== 'uncertain' && <Button type="button" disabled={busy || locked} onClick={restart}>Restart activity</Button>}</div></div>}</>
   }
   const precedingExposure = step.exposureGap ? activity.steps[activeIndex - 1] : undefined
   const gapGrid = precedingExposure?.event === 'study' && validGrid(precedingExposure.stimulus) ? precedingExposure.stimulus : undefined
   const renderedStep = gapGrid && (!step.stimulus?.gridRows || !step.stimulus.gridColumns) ? { ...step, stimulus: { ...step.stimulus, gridRows: gapGrid.gridRows, gridColumns: gapGrid.gridColumns } } : step
   const directPresentation = directChoice ? activity.steps[0] : undefined
   const directMedia = directPresentation ? [...activity.introduction.media, ...directPresentation.presentation.media, ...(directPresentation.stimulus?.media ? [directPresentation.stimulus.media] : []), ...step.presentation.media].filter((item, index, all) => all.findIndex((other) => resourceKey(other) === resourceKey(item)) === index) : step.presentation.media
-  const activeQuestion: AssessmentQuestionDto = { ...question, questionText: step.questionText ?? (step.exposureGap ? precedingExposure?.questionText ?? activity.introduction.questionText ?? question.questionText : directChoice ? directPresentation?.questionText ?? activity.introduction.questionText : step.event === 'practice' ? activity.introduction.questionText : undefined), description: step.description ?? (directChoice ? directPresentation?.description ?? activity.introduction.description ?? question.description : undefined), helperText: step.helperText ?? (directChoice ? directPresentation?.helperText ?? activity.introduction.helperText ?? question.helperText : undefined), instructions: step.instructions ?? (directChoice ? directPresentation?.instructions ?? activity.introduction.instructions ?? question.instructions : undefined), presentation: { ...step.presentation, title: step.presentation.title ?? (directChoice ? directPresentation?.presentation.title ?? activity.introduction.title ?? question.presentation.title : undefined), media: directMedia }, interaction: { ...question.interaction, protocol: renderedStep } }
+  const activeQuestion: AssessmentQuestionDto = { ...question, questionText: step.questionText ?? precedingExposure?.questionText ?? directPresentation?.questionText ?? activity.introduction.questionText ?? question.questionText, description: step.description ?? precedingExposure?.description ?? directPresentation?.description ?? activity.introduction.description ?? question.description, helperText: step.helperText ?? precedingExposure?.helperText ?? directPresentation?.helperText ?? activity.introduction.helperText ?? question.helperText, instructions: step.instructions ?? precedingExposure?.instructions ?? directPresentation?.instructions ?? activity.introduction.instructions ?? question.instructions, presentation: { ...step.presentation, title: step.presentation.title ?? precedingExposure?.presentation.title ?? directPresentation?.presentation.title ?? activity.introduction.title ?? question.presentation.title, media: directMedia }, interaction: { ...question.interaction, protocol: renderedStep } }
   const directContent = directPresentation ? [question.questionText, question.description, question.helperText, question.instructions, question.presentation.title, activity.introduction.questionText, activity.introduction.title, activity.introduction.description, activity.introduction.helperText, activity.introduction.instructions, directPresentation.questionText, directPresentation.description, directPresentation.helperText, directPresentation.instructions, directPresentation.presentation.title, groupFor({ ...question, presentation: directPresentation.presentation }, directPresentation)?.prompt].filter((value): value is string => !!value?.trim()) : []
   return <><ChcNativeStep key={`${runKey}:${run}`} question={activeQuestion} assessmentId={assessmentId} stateRevision={stateRevision} step={renderedStep} busy={busy || submitting || submitted} locked={locked || !!failedReason || directChoice && !started} ruleContext={retainedRule} directContent={directContent} onSubmit={onSubmit} onCheck={onCheck} onLocalIntent={(intent) => recordIntent(activeIndex, step, intent, run)} onLocalFailure={(reason) => { if (runGeneration.current === run) failActivity(reason) }} onLocalPresentationReady={directChoice ? () => { if (runGeneration.current === run) recordDirectPresentation() } : undefined} />{failedReason && <div role="alert" className="mt-4 space-y-3"><p>{failedReason}</p><div className="question-actions"><Button type="button" variant="outline" disabled={busy || locked} onClick={onCheck}>Check current state</Button>{checkpointOutcome !== 'uncertain' && <Button type="button" disabled={busy || locked} onClick={restart}>Restart activity</Button>}</div></div>}</>
 }

@@ -10,7 +10,7 @@ import { acquirePreparedMedia, choiceMedia, preloadMedia, preparedMediaSource, r
 import type { OperationOutcome } from '@/hooks/useAssessmentSession'
 import type { AssessmentOperationIntent, AssessmentQuestionDto } from '@/types/assessment'
 
-interface Props { assessmentId: string; stateRevision: number; question: AssessmentQuestionDto; busy: boolean; locked: boolean; localRecoveryRequired: boolean; onMarkActivityStarted: () => boolean; onSubmit: (id: string) => Promise<OperationOutcome>; onOperation: (intent: AssessmentOperationIntent) => Promise<OperationOutcome>; onCheck: () => void }
+interface Props { assessmentId: string; stateRevision: number; question: AssessmentQuestionDto; busy: boolean; locked: boolean; localRecoveryRequired: boolean; onMarkActivityStarted: () => boolean; onSubmit: (id: string) => Promise<OperationOutcome>; onOperation: (intent: AssessmentOperationIntent) => Promise<OperationOutcome>; onCheck: () => Promise<boolean> }
 const same = (a?: string, b?: string) => !!a && !!b && a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase()
 export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy, locked, localRecoveryRequired, onMarkActivityStarted, onSubmit, onOperation, onCheck }: Props) => {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -25,7 +25,7 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   const requiredStimulus = displayStimulus
   const labels = group?.choices.map((choice) => (choice.text?.trim() || choice.value?.trim() || '').toLowerCase()) ?? []
   const reactionLabels = new Set(['strongly dislike', 'strongly disagree', 'dislike', 'disagree', 'not sure', 'neither agree nor disagree', 'neutral', 'like', 'agree', 'strongly like', 'strongly agree'])
-  const localReactions = labels.length === 5 && (question.model === 'riasec' && question.presentation.layout === 'option_list' || interaction.kind === 'choice' && interaction.responseFamily === 'agreement') && labels.every((label) => reactionLabels.has(label))
+  const localReactions = labels.length === 5 && (question.model === 'riasec' && question.presentation.layout === 'option_list' || interaction.kind === 'choice' && interaction.responseFamily === 'agreement') && labels.every((label) => reactionLabels.has(label)) && !!group && choiceMedia(question.presentation, group).options.every(({ media }) => media.length === 0)
   const issuedMedia = interaction.kind === 'choice' && group ? [...displayStimulus, ...(localReactions ? [] : choiceMedia(question.presentation, group).options.flatMap(({ media }) => media))] : []
   const mediaKey = issuedMedia.map((item) => `${item.mediaId}:${item.mediaType}:${item.url}:${item.fallback?.url ?? ''}`).join('|')
   const questionMedia = useMemo(() => issuedMedia, [mediaKey])
@@ -44,7 +44,13 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   const preparationState = immediatelyReady ? 'ready' : prepared?.key === mediaKey ? prepared.state : 'loading'
   const missingStimulus = missingComparison || interaction.kind === 'choice' && !meaningfulPrompt && stimulus.length === 0
   const [readiness, setReadiness] = useState<Record<string, MediaReadiness>>(() => Object.fromEntries(stimulus.map((item) => [item.mediaId, 'loading' as const])))
-  useEffect(() => { if (interaction.kind === 'choice' && preparationState === 'ready') heading.current?.focus({ preventScroll: true }) }, [assessmentId, question.attemptId, interaction.kind, preparationState])
+  const focusedAttempt = useRef<string | null>(null)
+  useEffect(() => {
+    if (interaction.kind === 'choice' && preparationState === 'ready' && focusedAttempt.current !== question.attemptId) {
+      focusedAttempt.current = question.attemptId
+      heading.current?.focus({ preventScroll: true })
+    }
+  }, [question.attemptId, interaction.kind, preparationState])
   const availability = (id: string, _ready: boolean, next: MediaReadiness) => setReadiness((old) => old[id] === next ? old : { ...old, [id]: next })
   const allRequiredReady = requiredStimulus.every((item) => readiness[item.mediaId] !== 'failed' && (!!preparedMediaSource(item) || readiness[item.mediaId] === 'ready'))
   const requiredFailed = requiredStimulus.some((item) => readiness[item.mediaId] === 'failed')
@@ -53,7 +59,7 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   if (question.recoveryRequired) {
     return <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-7"><p className="mb-3 text-sm text-slate-700">This activity needs recovery, but the service has not supplied a resumable operation.</p>{!locked && <AssessmentStatus title="Response recovery needed" description="Check the current state before continuing." onCheck={onCheck} busy={busy} />}</section>
   }
-  if (interaction.kind === 'choice' && preparationState !== 'ready') return <section className="min-h-32" aria-busy={preparationState === 'loading'}><div className="question-head mb-6"><h2 className="prompt-flow whitespace-pre-wrap">{question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'}</h2></div>{preparationState === 'failed' ? <div role="alert"><p>Required question media could not be prepared.</p><Button type="button" variant="outline" className="mt-3" onClick={() => setPrepareAttempt((value) => value + 1)}>Retry media</Button></div> : <p role="status" className="text-sm text-slate-600">Preparing question material…</p>}</section>
+  if (interaction.kind === 'choice' && preparationState !== 'ready') return <section className="min-w-0" aria-busy={preparationState === 'loading'}><div className="question-head"><h2 ref={heading} tabIndex={-1} className="prompt-flow whitespace-pre-wrap outline-none">{question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'}</h2></div>{preparationState === 'failed' ? <div role="alert"><p>Required question media could not be prepared.</p><Button type="button" variant="outline" className="mt-3" onClick={() => setPrepareAttempt((value) => value + 1)}>Retry media</Button></div> : <p role="status" className="text-sm text-slate-600">Preparing question material…</p>}</section>
   const primary = question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'
   const distinctHelper = question.helperText && ![primary, question.description, question.presentation.title, question.instructions].some((item) => same(question.helperText, item))
   const pisaConstraints = interaction.kind === 'constructed_activity' ? interaction.editor.constraints?.filter((item) => ![primary, question.description, question.presentation.title, question.instructions, question.helperText].some((shown) => same(item, shown))) ?? [] : []

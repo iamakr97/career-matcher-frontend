@@ -16,6 +16,7 @@ export const AssessmentReport = ({ report }: { report: AssessmentReportResponseD
     let disposed = false
     let observer: ResizeObserver | undefined
     let frameId = 0
+    let loadGeneration = 0
     const current = () => !disposed && frame.current === iframe && iframe.dataset.reportId === report.reportId
     const measure = () => {
       if (!current()) return
@@ -36,32 +37,34 @@ export const AssessmentReport = ({ report }: { report: AssessmentReportResponseD
     }
     const loaded = async () => {
       if (!current()) return
+      const run = ++loadGeneration
       observer?.disconnect()
       setReady(false)
       setError(false)
       setHeight(1)
       const doc = iframe.contentDocument
-      if (!doc?.body || !doc.head) { setError(true); return }
+      if (!doc?.body || !doc.head || doc.URL !== 'about:srcdoc' || !doc.body.children.length) return
       try {
         const styles = Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
         const images = Array.from(doc.images)
-        await Promise.all([
+        const resources = Promise.all([
           doc.fonts.ready,
-          ...styles.map((link) => link.sheet ? Promise.resolve() : Promise.reject(new Error('Report style unavailable'))),
+          ...styles.map((link) => link.sheet ? Promise.resolve() : new Promise<void>((resolve, reject) => { link.addEventListener('load', () => resolve(), { once: true }); link.addEventListener('error', () => reject(new Error('Report style unavailable')), { once: true }) })),
           ...images.map((item) => item.complete ? item.naturalWidth > 0 ? Promise.resolve() : Promise.reject(new Error('Report image unavailable')) : new Promise<void>((resolve, reject) => { item.addEventListener('load', () => resolve(), { once: true }); item.addEventListener('error', () => reject(new Error('Report image unavailable')), { once: true }) })),
         ])
-        if (!current() || iframe.contentDocument !== doc) return
+        await Promise.race([resources, new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Report resources timed out')), 15000))])
+        if (!current() || run !== loadGeneration || iframe.contentDocument !== doc) return
         measure()
         observer = new ResizeObserver(scheduleMeasure)
         observer.observe(doc.body)
         Array.from(doc.body.children).forEach((child) => observer?.observe(child))
         setReady(true)
-      } catch { if (current()) setError(true) }
+      } catch { if (current() && run === loadGeneration && iframe.contentDocument === doc) setError(true) }
     }
     iframe.addEventListener('load', loaded)
     window.addEventListener('resize', scheduleMeasure)
-    if (iframe.contentDocument?.readyState === 'complete') void loaded()
-    return () => { disposed = true; iframe.removeEventListener('load', loaded); window.removeEventListener('resize', scheduleMeasure); observer?.disconnect(); window.cancelAnimationFrame(frameId) }
+    if (iframe.contentDocument?.readyState === 'complete' && iframe.contentDocument.URL === 'about:srcdoc') void loaded()
+    return () => { disposed = true; loadGeneration += 1; iframe.removeEventListener('load', loaded); window.removeEventListener('resize', scheduleMeasure); observer?.disconnect(); window.cancelAnimationFrame(frameId) }
   }, [report.html, report.reportId, report.status, attempt])
 
   if (report.status !== 'ready' || !report.html || !report.generatedAt) return null

@@ -68,9 +68,10 @@ export const ChoiceQuestion = ({ question, interaction, busy, locked, stimulusBl
   const scaleIconMap = family === 'NEEDS_5' || family === 'REASONS_4' ? truthIcons : family === 'expectation_5' || family === 'future_expectation' ? likelihoodIcons : family === 'confidence_5' ? confidenceIcons : family === 'intention_5' ? intentionIcons : family === 'frequency' ? frequencyIcons : null
   const expectedScaleCount = family === 'REASONS_4' ? 4 : 5
   const mappedIcons = scaleIconMap && options.length === expectedScaleCount && options.every(({ choice, media }) => !media.length && !!scaleIconMap[labelFor(choice).toLowerCase()]) ? options.map(({ choice }) => scaleIconMap[labelFor(choice).toLowerCase()]) : []
-  const scaleArtwork = reactionScale ? options.map(({ choice }) => reactionIcons[labelFor(choice).trim().toLowerCase()]) : mappedIcons
+  const localReactions = reactionScale && options.every(({ media }) => media.length === 0)
+  const scaleArtwork = localReactions ? options.map(({ choice }) => reactionIcons[labelFor(choice).trim().toLowerCase()]) : mappedIcons
   const illustratedScale = scaleArtwork.length === options.length && options.length > 0
-  const optionMedia = reactionScale ? [] : options.flatMap(({ media }) => media)
+  const optionMedia = localReactions ? [] : options.flatMap(({ media }) => media)
   const [readiness, setReadiness] = useState<Record<string, MediaReadiness>>(() => Object.fromEntries(optionMedia.map((item) => [item.mediaId, 'loading' as const])))
   const [selected, setSelected] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -84,7 +85,7 @@ export const ChoiceQuestion = ({ question, interaction, busy, locked, stimulusBl
   const missingCards = kind === 'cards' && (question.presentation.mode === 'visual' || options.some(({ media }) => media.some(visual))) && options.some(({ media }) => !media.some(visual))
   const orphanedRequired = associated?.orphaned.some((item) => item.role === 'option_image' || item.role === 'option' && visual(item)) ?? false
   const invalid = !group || !options.length || interaction.selectionMode !== 'single' || missingResponse || missingCards || unsupportedMedia || orphanedRequired
-  const requiredOptionIds = options.flatMap(({ media }) => media.map((item) => item.mediaId))
+  const requiredOptionIds = optionMedia.map((item) => item.mediaId)
   const requiredMediaBlocked = stimulusBlocked || invalid || requiredOptionIds.some((id) => readiness[id] !== 'ready')
   const failed = optionMedia.some((item) => readiness[item.mediaId] === 'failed')
   const canSubmit = question.allowedOperations.includes('submit') && !busy && !locked && !saving && !requiredMediaBlocked

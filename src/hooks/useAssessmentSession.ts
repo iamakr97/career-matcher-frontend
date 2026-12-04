@@ -12,7 +12,7 @@ export type OperationOutcome = 'accepted' | 'reconciled' | 'rejected' | 'uncerta
 export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number }
 export interface AssessmentLocalRecoveryMarker { assessmentId: string; attemptId: string; boundaryStep: string; stateRevision: number }
 const processing = (state: AssessmentStateDto) => ['awaiting_evaluation', 'generating_report'].includes(state.phase)
-const awaitingConfirmation = (state: AssessmentStateDto) => state.status === 'active' && state.phase === 'finalizing_scientific_results' && state.activeModel === null && state.currentQuestion === null && state.progress.totalModels > 0 && state.progress.completedModels === state.progress.totalModels && state.models.every((model) => model.status === 'complete' || model.status === 'incomplete') && !state.reportGenerated && state.reportId === null && state.reportStatus === null && state.reportStage === null
+export const awaitingConfirmation = (state: AssessmentStateDto) => state.status === 'active' && state.phase === 'finalizing_scientific_results' && state.activeModel === null && state.currentQuestion === null && state.models.length > 0 && state.models.every((model) => model.administrationFinalized) && !state.reportGenerated && state.reportId === null && state.reportStatus === null && state.reportStage === null
 const continuationPhase = (state: AssessmentStateDto | null) => !!state && !state.currentQuestion && state.phase === 'awaiting_evaluation'
 const classify = (state: AssessmentStateDto, payload: SubmitResponseDto): 'unchanged' | 'advanced' | 'processing' | 'draft' | 'same_step' => {
   if (state.stateRevision <= payload.expectedStateRevision) return 'unchanged'
@@ -35,6 +35,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const [hasPending, setHasPending] = useState(false)
   const [hasContinuation, setHasContinuation] = useState(false)
   const [localRecovery, setLocalRecovery] = useState<AssessmentLocalRecoveryMarker | null>(null)
+  const activityStartedRef = useRef(false)
   const [activityStarted, setActivityStarted] = useState(false)
   const [pageVisible, setPageVisible] = useState(() => !document.hidden)
   const current = useRef<AssessmentStateDto | null>(null)
@@ -45,6 +46,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const scope = useRef(assessmentId)
   const generation = useRef(0)
   const reportRequested = useRef(false)
+  const reportUncertain = useRef(false)
   const markerKey = assessmentId ? `career-matcher:assessment:${assessmentId}:started` : null
   const [create] = useCreateAssessmentMutation()
   const [read] = useLazyGetAssessmentQuery()
@@ -68,6 +70,10 @@ export const useAssessmentSession = (assessmentId?: string) => {
       return false
     }
     if (previous && equalPisaValue(previous, next)) return true
+    if (previous?.reportId !== next.reportId || previous?.phase !== 'report_ready' && next.phase === 'report_ready') {
+      reportRequested.current = false
+      setReport(null)
+    }
     current.current = next
     setState(next)
     let marker: AssessmentLocalRecoveryMarker | null = null
@@ -80,9 +86,10 @@ export const useAssessmentSession = (assessmentId?: string) => {
         }
       } catch { marker = null }
     }
-    if (marker && markerKey) { try { window.sessionStorage.removeItem(markerKey) } catch { /* Storage may be unavailable. */ } }
-    setLocalRecovery(null)
-    setActivityStarted(false)
+    const sameProtectedAttempt = marker && next.status === 'active' && next.phase === 'administering' && next.currentQuestion?.attemptId === marker.attemptId && next.currentQuestion.interaction.kind === 'performance' && (next.currentQuestion.recoveryRequired || next.currentQuestion.interaction.activity?.boundaryStep === marker.boundaryStep)
+    if (marker && !sameProtectedAttempt && markerKey) { try { window.sessionStorage.removeItem(markerKey) } catch { /* Storage may be unavailable. */ } }
+    setLocalRecovery(sameProtectedAttempt && !activityStartedRef.current ? marker : null)
+    if (!sameProtectedAttempt) { activityStartedRef.current = false; setActivityStarted(false) }
     if (next.currentQuestion || next.phase === 'finalizing_scientific_results' || next.phase === 'report_failed' || next.phase === 'report_ready') { continuation.current = null; setHasContinuation(false) }
     if (!previous || previous.phase !== next.phase || previous.activeModel !== next.activeModel || previous.currentQuestion?.attemptId !== next.currentQuestion?.attemptId || previous.currentQuestion?.currentStep !== next.currentQuestion?.currentStep) setPollCount(0)
     return true
@@ -94,6 +101,8 @@ export const useAssessmentSession = (assessmentId?: string) => {
     trace('reconcile', payload, authoritative, result)
     const clearActivityMarker = () => {
       if (!markerKey || payload.operation !== 'step' && payload.operation !== 'submit' && payload.operation !== 'interrupt') return
+      const authoritativeQuestion = current.current?.currentQuestion
+      if (current.current?.status === 'active' && current.current.phase === 'administering' && authoritativeQuestion?.attemptId === payload.attemptId && authoritativeQuestion.interaction.kind === 'performance' && (authoritativeQuestion.recoveryRequired || authoritativeQuestion.interaction.activity?.boundaryStep === payload.step)) return
       try {
         const raw = window.sessionStorage.getItem(markerKey)
         if (!raw) return
@@ -143,7 +152,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
       if (owned(requestedId, token)) {
         const applied = commit(next, token)
         if (applied && pending.current) reconcile(pending.current, 'get')
-        else if (applied) setError(null)
+        else if (applied && !(reportUncertain.current && awaitingConfirmation(next))) { reportUncertain.current = false; setError(null) }
         return applied
       }
     } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
@@ -159,7 +168,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     reportRequested.current = true
     try {
       const next = await readReport({ assessmentId: requestedId }, false).unwrap()
-      if (owned(requestedId, token) && next.assessmentId === requestedId) { setReport(next); setError(null) }
+      if (owned(requestedId, token) && next.assessmentId === requestedId && (current.current?.reportId === null || next.reportId === current.current?.reportId)) { setReport(next); setError(null) }
     } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
     finally { end(owner, requestedId, token) }
   }, [assessmentId, readReport])
@@ -172,6 +181,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     continuation.current = null
     flight.current = null
     reportRequested.current = false
+    reportUncertain.current = false
     queueMicrotask(() => {
       if (!owned(assessmentId, token)) return
       setState(null)
@@ -182,6 +192,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
       setHasPending(false)
       setHasContinuation(false)
     setLocalRecovery(null)
+    activityStartedRef.current = false
     setActivityStarted(false)
       if (assessmentId) void refresh(true)
     })
@@ -326,6 +337,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
       if (markerKey) window.sessionStorage.setItem(markerKey, JSON.stringify(marker))
     } catch { /* Storage availability does not control the issued activity. */ }
     setLocalRecovery(null)
+    activityStartedRef.current = true
     setActivityStarted(true)
     return true
   }
@@ -335,9 +347,10 @@ export const useAssessmentSession = (assessmentId?: string) => {
     const requestedId = assessmentId
     const token = generation.current
     const saved = current.current
-    if (!requestedId || !owned(requestedId, token) || !saved || pending.current || error?.ambiguous && saved.phase !== 'report_failed' || !awaitingConfirmation(saved) && !(saved.phase === 'report_failed' && saved.status === 'active' && saved.activeModel === null && saved.currentQuestion === null)) return
+    if (!requestedId || !owned(requestedId, token) || !saved || pending.current || error?.ambiguous || !awaitingConfirmation(saved) && !(saved.phase === 'report_failed' && saved.status === 'active' && saved.activeModel === null && saved.currentQuestion === null)) return
     const owner = begin('generating')
     if (!owner) return
+    reportUncertain.current = false
     setError(null)
     try {
       const next = await generate({ assessmentId: requestedId }).unwrap()
@@ -348,13 +361,14 @@ export const useAssessmentSession = (assessmentId?: string) => {
         if (failure.ambiguous || failure.status === 409) {
           try {
             const next = await read({ assessmentId: requestedId }, false).unwrap()
-            if (owned(requestedId, token) && commit(next, token) && (next.phase === 'generating_report' || next.phase === 'report_ready')) { setError(null); return }
+            if (owned(requestedId, token) && commit(next, token) && (next.phase === 'generating_report' || next.phase === 'report_ready')) { reportUncertain.current = false; setError(null); return }
+            if (owned(requestedId, token) && next.phase === 'report_failed') { reportUncertain.current = false; setError({ message: 'Report preparation failed. Retry report preparation.', ambiguous: false, fields: {} }); return }
           } catch { /* Keep the original report request error available for retry. */ }
         }
-        if (owned(requestedId, token)) setError(failure)
+        if (owned(requestedId, token)) { reportUncertain.current = failure.ambiguous || failure.status === 409; setError(reportUncertain.current ? { ...failure, ambiguous: true } : failure) }
       }
     } finally { end(owner, requestedId, token) }
   }
-  const checkAgain = async () => { await refresh() }
+  const checkAgain = async () => refresh()
   return { state, report, error, operation, pollCount, hasPending, hasContinuation, localRecoveryRequired: !!localRecovery, activityStarted, inspectActivityRecovery, markActivityStarted, register, refresh: checkAgain, fetchReport, generateReport, submitChoice, submitOperation, retrySaved, retryContinuation }
 }

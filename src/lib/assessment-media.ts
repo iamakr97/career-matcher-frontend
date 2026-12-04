@@ -54,14 +54,18 @@ export const choiceMedia = (presentation: AssessmentPresentationDto, group: Asse
   return { options, stimulus, orphaned }
 }
 
-export const choicePresentationKind = (question: AssessmentQuestionDto, group: AssessmentOptionGroupDto): 'scale' | 'cards' | 'comparison' | 'list' => {
+export const choicePresentationKind = (question: AssessmentQuestionDto, group: AssessmentOptionGroupDto): 'scale' | 'cards' | 'comparison' | 'compact' | 'list' => {
   const layout = group.layout ?? question.presentation.layout
   const interaction = question.interaction
   if (interaction.kind !== 'choice') return 'list'
+  if (interaction.responseFamily === 'barrier_impact') return 'list'
   if (layout === 'option_cards' || layout === 'image_cards') return 'cards'
   if (layout === 'image_comparison' || interaction.responseFamily === 'picture_comparison') return 'comparison'
-  if (['agreement', 'frequency', 'feeling_intensity', 'functioning_degree', 'future_expectation', 'NEEDS_5', 'REASONS_4', 'confidence_5', 'expectation_5', 'intention_5', 'barrier_impact'].includes(interaction.responseFamily) && group.choices.length > 1) return 'scale'
+  const labels = group.choices.map((choice) => choice.text?.trim() || choice.value?.trim() || '')
+  const longChoice = labels.some((label) => label.length > 40 || label.split(/\s+/).length > 6)
+  if (['agreement', 'frequency', 'feeling_intensity', 'functioning_degree', 'future_expectation', 'NEEDS_5', 'REASONS_4', 'confidence_5', 'expectation_5', 'intention_5'].includes(interaction.responseFamily) && group.choices.length > 1 && !longChoice) return 'scale'
   if (layout === 'option_list' && choiceMedia(question.presentation, group).options.every(({ media }) => media.some((item) => item.role === 'option_icon'))) return 'scale'
+  if (layout === 'option_list' && group.choices.length >= 2 && group.choices.length <= 5 && labels.every((label) => label.length > 0 && label.length <= 18 && label.split(/\s+/).length <= 3) && choiceMedia(question.presentation, group).options.every(({ media }) => media.length === 0)) return 'compact'
   return 'list'
 }
 

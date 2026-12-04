@@ -15,8 +15,8 @@ const unique = (entries: AssessmentMediaDto[]) => {
 export const chcStimulusMedia = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[]): AssessmentMediaDto[] => {
   if (['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap) return []
   const bound = step.stimulus?.media
-  const current = bound && !(step.event === 'study' && step.stimulus?.studyPairs?.length) && !(bound.mediaId === step.stimulus?.tokenMedia?.mediaId && bound.url === step.stimulus?.tokenMedia?.url) && !bound.optionId && !['option', 'option_icon', 'option_image', 'palette', 'baseline'].includes(bound.role) && visual(bound) ? [bound] : []
-  const useProjected = step.event !== 'acknowledgement' && !(step.event === 'study' && step.stimulus?.studyPairs?.length)
+  const current = bound && !(bound.mediaId === step.stimulus?.tokenMedia?.mediaId && bound.url === step.stimulus?.tokenMedia?.url) && !bound.optionId && !['option', 'option_icon', 'option_image', 'palette', 'baseline'].includes(bound.role) && visual(bound) ? [bound] : []
+  const useProjected = step.event !== 'acknowledgement'
   const projected = useProjected ? media.filter(stimulus) : []
   const rowTokens = step.phase === 'study_row_A' ? step.stimulus?.rowA ?? [] : step.phase === 'study_row_B' ? step.stimulus?.rowB ?? [] : [...(step.stimulus?.rowA ?? []), ...(step.stimulus?.rowB ?? [])]
   const tokens = [step.stimulus?.current, step.stimulus?.currentEvent?.token, ...(step.stimulus?.tokens ?? []), ...rowTokens, ...(step.stimulus?.studyPairs?.flatMap((pair) => [pair.cue, pair.target, ...(pair.targetSequence ?? [])]) ?? [])].filter((token): token is string => !!token)

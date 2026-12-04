@@ -108,7 +108,7 @@ const validChcUnit = (value: unknown): boolean => {
   return record(response) && ((response.kind === 'option' && keys(response, ['kind', 'optionId']) && id(response.optionId)) || (response.kind === 'cell' && keys(response, ['kind', 'position']) && integer(response.position, 1)) || (response.kind === 'cell_set' && keys(response, ['kind', 'positions']) && list(response.positions, (item) => integer(item, 1)) && new Set(response.positions).size === response.positions.length))
 }
 
-export const validChcObservation = (value: unknown): value is ChcObservationInputDto => record(value) && keys(value, ['event', 'unitId', 'observedElapsedMs', 'observedDurationMs', 'playbackCount', 'practiceRound', 'unitResponse', 'response', 'reason']) && oneOf(value.event, events) && optional(value.unitId, id) && optional(value.observedElapsedMs, duration) && optional(value.observedDurationMs, duration) && optional(value.playbackCount, (item) => integer(item, 1)) && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.unitResponse, validChcUnit) && optional(value.response, validChcTaskResponse) && optional(value.reason, (item) => text(item, 256))
+export const validChcObservation = (value: unknown): value is ChcObservationInputDto => record(value) && keys(value, ['event', 'unitId', 'observedElapsedMs', 'observedDurationMs', 'playbackCount', 'presentationMode', 'practiceRound', 'unitResponse', 'response', 'reason']) && oneOf(value.event, events) && optional(value.unitId, id) && optional(value.observedElapsedMs, duration) && optional(value.observedDurationMs, duration) && optional(value.playbackCount, (item) => integer(item, 1)) && optional(value.presentationMode, (item) => item === 'audio' || item === 'text') && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.unitResponse, validChcUnit) && optional(value.response, validChcTaskResponse) && optional(value.reason, (item) => text(item, 256))
 
 export const validSubmitPayload = (value: unknown): value is SubmitResponseDto => {
   if (!record(value) || typeof value.attemptId !== 'string' || !/^[a-fA-F0-9]{24}$/.test(value.attemptId) || !id(value.requestId) || [...value.requestId].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || !integer(value.expectedStateRevision) || !id(value.step)) return false
@@ -128,7 +128,7 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
   if (question.interaction.kind !== 'performance') return false
   const step = question.interaction.protocol
   if (!question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') return false
-  const activity = question.interaction.activity
+  const activity = question.interaction.activity?.steps.some((item) => item.event === 'playback' && item.showTextAvailable) ? undefined : question.interaction.activity
   if (activity) {
     if (!validBatchSteps(activity.steps) || activity.boundaryStep !== question.currentStep || activity.steps[0]?.stepId !== activity.boundaryStep) return false
     if (intent.operation === 'interrupt') return id(intent.reason) && (intent.observation === undefined || validChcObservation(intent.observation))
@@ -177,7 +177,7 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
   const observation = intent.observation
   if (!validChcObservation(observation) || observation.event !== step.event || observation.unitId !== (step.unitId ?? undefined)) return false
   if (step.event === 'practice') return keys(observation, ['event', 'unitId', 'practiceRound', 'unitResponse']) && !!step.unitId && step.practiceRound !== undefined && observation.practiceRound === step.practiceRound && observation.unitResponse?.unitId === step.unitId && observation.unitResponse.state === 'submitted' && observation.unitResponse.response?.kind === 'option' && responseValid(observation.unitResponse.response)
-  if (step.event === 'playback') return keys(observation, ['event', 'unitId', 'playbackCount', 'observedDurationMs']) && step.timing.playbackLimit === 1 && step.timing.allowReplay === false && observation.playbackCount === 1 && duration(observation.observedDurationMs) && observation.observedDurationMs > 0
+  if (step.event === 'playback') return step.timing.playbackLimit === 1 && step.timing.allowReplay === false && (observation.presentationMode === 'text' ? step.showTextAvailable === true && keys(observation, ['event', 'unitId', 'presentationMode']) : keys(observation, ['event', 'unitId', 'playbackCount', 'observedDurationMs']) && observation.playbackCount === 1 && duration(observation.observedDurationMs) && observation.observedDurationMs > 0)
   if (step.event === 'response') {
     const item = observation.unitResponse
     if (!keys(observation, ['event', 'unitId', 'unitResponse', 'observedElapsedMs']) || !step.unitId || !item || item.unitId !== step.unitId || observation.response !== undefined) return false

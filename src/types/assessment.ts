@@ -80,6 +80,8 @@ export type AssessmentOperationIntent =
   | { operation: 'draft'; response: AssessmentCreativeResponse; observation?: CreativeObservationInputDto }
   | { operation: 'skip'; reason: string }
   | { operation: 'interrupt'; reason: string; observation?: ChcObservationInputDto | CreativeObservationInputDto }
-export interface AssessmentReportStatusDto { reportId: string; assessmentId: string; status: AssessmentReportStatus; generatedAt: string | null }
-export interface AssessmentReportResponseDto extends AssessmentReportStatusDto { html: string | null }
+export interface AssessmentReportStatusDto { reportId: string; assessmentId: string; status: AssessmentReportStatus; stage: AssessmentReportStage; generatedAt: string | null }
+export interface AssessmentReportSummaryDto { title: string; overview: string; keyFindings: { key: string; title: string; description: string }[]; modelOverviews: { model: PsychometricModel; heading: string; description: string; availability: 'available' | 'partial' | 'unavailable' }[]; nextSteps: { key: string; title: string; description: string }[]; limitations: string[]; closingNote: string }
+export interface AssessmentReportContentDto { summary: AssessmentReportSummaryDto; chapters: { model: PsychometricModel; availability: 'available' | 'partial' | 'unavailable'; content: Readonly<Record<string, unknown>> }[] }
+export interface AssessmentReportResponseDto extends AssessmentReportStatusDto { html: string | null; content: AssessmentReportContentDto | null }
 

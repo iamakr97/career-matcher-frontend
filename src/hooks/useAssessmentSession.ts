@@ -239,6 +239,10 @@ export const useAssessmentSession = (assessmentId?: string) => {
           const next = await read({ assessmentId: requestedId }, false).unwrap()
           if (!owned(requestedId, token)) return 'not_sent'
           commit(next, token)
+          if (payload.operation === 'step' && 'observation' in payload && 'event' in payload.observation && payload.observation.event === 'playback' && 'presentationMode' in payload.observation && payload.observation.presentationMode === 'text' && current.current && current.current.stateRevision > payload.expectedStateRevision) {
+            const result = reconcile(payload, 'get')
+            if (result === 'reconciled' || result === 'accepted') return result
+          }
           if (failure.reason === 'REQUEST_CONFLICT') {
             clearPending(payload, true)
             if (continuation.current === payload) { continuation.current = null; setHasContinuation(false) }
@@ -261,6 +265,24 @@ export const useAssessmentSession = (assessmentId?: string) => {
         setError({ message: 'The saved response is unresolved. Check current state or retry the saved answer.', ambiguous: true, fields: {} })
         trace('uncertain', payload, current.current ?? undefined, 'uncertain', failure.reason)
         return 'uncertain'
+      }
+      if (payload.operation === 'step' && 'observation' in payload && 'event' in payload.observation && payload.observation.event === 'playback' && 'presentationMode' in payload.observation && payload.observation.presentationMode === 'text') {
+        try {
+          const checked = await read({ assessmentId: requestedId }, false).unwrap()
+          if (!owned(requestedId, token)) return 'not_sent'
+          commit(checked, token)
+          const authoritative = current.current
+          if (authoritative && (authoritative.stateRevision > payload.expectedStateRevision || authoritative.currentQuestion?.currentStep !== payload.step || authoritative.currentQuestion?.attemptId !== payload.attemptId)) {
+            const result = reconcile(payload, 'get')
+            if (result === 'reconciled' || result === 'accepted') return result
+            return 'uncertain'
+          }
+          if (!authoritative || authoritative.stateRevision !== payload.expectedStateRevision) return 'uncertain'
+        } catch {
+          if (!owned(requestedId, token)) return 'not_sent'
+          setError({ message: 'The text request could not be confirmed. Check the current state before trying again.', ambiguous: true, fields: {} })
+          return 'uncertain'
+        }
       }
       clearPending(payload, true)
       if (continuation.current === payload) { continuation.current = null; setHasContinuation(false) }
@@ -313,7 +335,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     const requestedId = assessmentId
     const token = generation.current
     const saved = current.current
-    if (!requestedId || !owned(requestedId, token) || !saved || pending.current || !awaitingConfirmation(saved) && !(saved.phase === 'report_failed' && saved.status === 'active' && saved.activeModel === null && saved.currentQuestion === null)) return
+    if (!requestedId || !owned(requestedId, token) || !saved || pending.current || error?.ambiguous && saved.phase !== 'report_failed' || !awaitingConfirmation(saved) && !(saved.phase === 'report_failed' && saved.status === 'active' && saved.activeModel === null && saved.currentQuestion === null)) return
     const owner = begin('generating')
     if (!owner) return
     setError(null)
@@ -326,7 +348,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
         if (failure.ambiguous || failure.status === 409) {
           try {
             const next = await read({ assessmentId: requestedId }, false).unwrap()
-            if (owned(requestedId, token)) commit(next, token)
+            if (owned(requestedId, token) && commit(next, token) && (next.phase === 'generating_report' || next.phase === 'report_ready')) { setError(null); return }
           } catch { /* Keep the original report request error available for retry. */ }
         }
         if (owned(requestedId, token)) setError(failure)

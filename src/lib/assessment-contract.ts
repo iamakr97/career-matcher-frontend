@@ -102,7 +102,10 @@ export const parseState = (value: unknown, expectedId?: string): AssessmentState
   return value as AssessmentStateDto
 }
 export const parseReport = (value: unknown, expectedId: string): AssessmentReportResponseDto => {
-  requireValid(record(value) && value.assessmentId === expectedId && string(value.reportId) && /^PSY-RPT-[A-F0-9]{24}$/.test(value.reportId) && member(value.status, ['pending', 'processing', 'failed', 'ready']) && (value.status === 'ready' ? nonempty(value.html) && date(value.generatedAt) && value.generatedAt !== null : value.html === null && value.generatedAt === null))
+  const content = record(value) ? value.content : null
+  const summary = record(content) ? content.summary : null
+  const structured = record(content) && record(summary) && string(summary.title) && string(summary.overview) && Array.isArray(summary.keyFindings) && Array.isArray(summary.modelOverviews) && Array.isArray(summary.nextSteps) && Array.isArray(summary.limitations) && string(summary.closingNote) && Array.isArray(content.chapters) && content.chapters.every((chapter) => record(chapter) && member(chapter.model, models) && member(chapter.availability, ['available', 'partial', 'unavailable']) && record(chapter.content))
+  requireValid(record(value) && value.assessmentId === expectedId && string(value.reportId) && /^PSY-RPT-[A-F0-9]{24}$/.test(value.reportId) && member(value.status, ['pending', 'processing', 'failed', 'ready']) && member(value.stage, ['chapters', 'summary', 'render', 'verify', 'complete']) && (value.status === 'ready' ? value.stage === 'complete' && nonempty(value.html) && date(value.generatedAt) && value.generatedAt !== null && structured : value.html === null && value.content === null && value.generatedAt === null))
   return value as AssessmentReportResponseDto
 }
 export const unwrap = <T>(value: unknown, parse: (data: unknown) => T): T => {

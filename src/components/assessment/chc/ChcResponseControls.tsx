@@ -45,7 +45,8 @@ export const ChcResponseControls = ({ step, group, media, busy, localLocked = fa
   const choices = group ? choiceMedia({ mode: 'mixed', layout: group.layout ?? 'option_list', media, options: [group] }, group).options : []
   const imageChoices = choices.some(({ media: assets }) => assets.some((item) => item.mediaType === 'image' || item.mediaType === 'svg'))
   const graphicalAssociative = imageChoices && !!group?.choices.length && group.choices.every((choice) => /^CHC-GL-MA-(06|08)-/.test(choice.optionId))
-  const optionLayout = choices.length === 2 && (step.taskMode === 'visual_memory' || step.questionType === 'multi_trial_binary' || step.event === 'practice') ? 'choice-grid binary' : imageChoices ? 'choice-grid visual cognitive' : 'choice-list'
+  const compactText = !imageChoices && choices.length >= 2 && choices.length <= 5 && choices.every(({ choice }) => { const label = optionLabel(choice).trim(); return label.length > 0 && label.length <= 14 && !label.includes('\n') })
+  const optionLayout = choices.length === 2 && (step.taskMode === 'visual_memory' || step.questionType === 'multi_trial_binary' || step.event === 'practice') ? 'choice-grid binary' : imageChoices ? 'choice-grid visual cognitive' : compactText ? 'choice-grid compact' : 'choice-list'
   const columns: CSSProperties & { '--cols': number } = { '--cols': Math.min(choices.length, 5) }
   const unavailable = busy || localLocked || saving || presentationOnly || !mediaReady || !chcResponseAvailable(step, group, presentationOnly)
   const filler = step.event === 'interference'

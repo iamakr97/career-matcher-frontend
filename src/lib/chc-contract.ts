@@ -59,22 +59,19 @@ const optionGroup = (value: unknown, media: (value: unknown) => boolean): boolea
 export const validChcStep = (value: unknown, media: (value: unknown) => boolean): value is AssessmentPerformanceStepDto => {
   if (!record(value) || !oneOf(value.taskMode, ['static_choice', 'audio_comprehension', 'visual_memory', 'sequence_memory', 'learn_retain_retrieve', 'timed_fluency']) || !oneOf(value.questionType, ['single_select', 'multi_trial_single_select', 'ordered_sequence', 'ordered_position_sequence', 'filtered_ordered_sequence', 'multi_trial_binary', 'multi_trial_multi_select']) || !oneOf(value.responseFamily, ['picture_pattern_selection', 'logic_number_selection', 'shape_spatial', 'picture_memory_order', 'number_letter_memory', 'learn_remember', 'fast_matching', 'words_pictures_listening']) || !id(value.phase) || !oneOf(value.event, events) || !(value.responseKind === null || oneOf(value.responseKind, kinds)) || !(value.unitId === null || id(value.unitId)) || !optional(value.optionGroupId, id) || !(value.unitIndex === null || integer(value.unitIndex, 1)) || !(value.unitCount === null || integer(value.unitCount, 1)) || (value.unitIndex !== null && value.unitCount !== null && value.unitIndex > value.unitCount)) return false
   const timing = value.timing
-  if (!record(timing) || typeof timing.requiresElapsedMs !== 'boolean' || !['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => timing[key] === null || duration(timing[key])) || !(timing.playbackLimit === null || integer(timing.playbackLimit, 1)) || typeof timing.allowReplay !== 'boolean' || typeof timing.studyVisibleDuringResponse !== 'boolean') return false
+  if (!record(timing) || typeof timing.requiresElapsedMs !== 'boolean' || (timing.earlyContinueAllowed !== undefined && typeof timing.earlyContinueAllowed !== 'boolean') || !['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => timing[key] === null || duration(timing[key])) || !(timing.playbackLimit === null || integer(timing.playbackLimit, 1)) || typeof timing.allowReplay !== 'boolean' || typeof timing.studyVisibleDuringResponse !== 'boolean') return false
   const s = value.stimulus
   if (import.meta.env.DEV && record(s)) {
     const invalidTextArray = ['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].find((key) => s[key] !== undefined && !list(s[key], text))
     if (invalidTextArray) console.debug('[CHC response contract]', { field: `interaction.protocol.stimulus.${invalidTextArray}`, reason: 'Expected an array of at most 256 strings, each at most 4096 characters.' })
   }
   if (s !== undefined && (!record(s) || !['text', 'cue', 'position', 'current', 'sample', 'candidate', 'studyText'].every((key) => optional(s[key], text)) || !optional(s.currentEvent, (event) => record(event) && text(event.channel) && text(event.token)) || !['tokens', 'highlightOrder', 'cells', 'responseCells', 'rowA', 'rowB'].every((key) => optional(s[key], (items) => list(items, text))) || !optional(s.numberTokens, (items) => list(items, (item) => typeof item === 'number' && Number.isFinite(item))) || !optional(s.gridRows, (item) => integer(item, 1)) || !optional(s.gridColumns, (item) => integer(item, 1)) || (s.gridRows !== undefined && s.gridColumns !== undefined && (Number(s.gridRows) * Number(s.gridColumns) > 256 || (Array.isArray(s.cells) && s.cells.length > Number(s.gridRows) * Number(s.gridColumns)))) || !optional(s.cellMediaRows, (rows) => list(rows, (row) => list(row, media))) || !optional(s.tokenMedia, media) || !optional(s.tokenBindings, (bindings) => list(bindings, (binding) => record(binding) && id(binding.token) && media(binding.media)) && new Set(bindings.map((binding) => record(binding) ? binding.token : null)).size === bindings.length) || !optional(s.sampleMedia, media) || !optional(s.studyPairs, (items) => list(items, (pair) => record(pair) && id(pair.cue) && optional(pair.target, text) && optional(pair.targetSequence, (tokens) => list(tokens, text)) && optional(pair.context, text))) || !optional(s.studyFacts, (items) => list(items, (fact) => record(fact) && ['text', 'signal', 'object', 'destination', 'event', 'location'].every((key) => optional(fact[key], text)))) || !optional(s.optionGroup, (group) => optionGroup(group, media)) || !optional(s.media, media))) return false
-  if (record(s) && Array.isArray(s.tokenBindings)) {
-    const bound = new Set(s.tokenBindings.map((binding) => record(binding) ? binding.token : null))
-    const pairTokens = s.tokenMedia && Array.isArray(s.studyPairs) ? s.studyPairs.flatMap((pair) => record(pair) ? [pair.cue, pair.target, ...(Array.isArray(pair.targetSequence) ? pair.targetSequence : [])] : []) : []
-    const issued = [s.current, record(s.currentEvent) ? s.currentEvent.token : undefined, ...(Array.isArray(s.tokens) ? s.tokens : []), ...(s.tokenMedia && Array.isArray(s.rowA) ? s.rowA : []), ...(s.tokenMedia && Array.isArray(s.rowB) ? s.rowB : []), ...pairTokens, ...(Array.isArray(value.responseTokens) ? value.responseTokens : [])].filter((token): token is string => typeof token === 'string')
-    if (issued.some((token) => !bound.has(token))) return false
-  }
+  // Token artwork may be supplied by an explicit stimulus/composite binding or
+  // an authored glyph, so completeness is checked by the renderer with the
+  // full current presentation rather than inferred from tokenBindings alone.
   const validTokens = optional(value.responseTokens, (items) => responseDomain(items, value.questionType === 'ordered_position_sequence' && value.responseKind === 'ordered', record(s) && typeof s.gridRows === 'number' ? s.gridRows : undefined, record(s) && typeof s.gridColumns === 'number' ? s.gridColumns : undefined))
   if (!validTokens && import.meta.env.DEV) console.debug('[CHC response contract]', { field: 'interaction.protocol.responseTokens', reason: 'Expected unique, non-empty response tokens within the issued position domain.' })
-  return validTokens && optional(value.stepId, id) && optional(value.requiredResponseLength, (item) => integer(item, 1) && item <= 256) && optional(value.practiceCorrectOptionId, id) && (value.practiceCorrectOptionId === undefined || value.event === 'practice') && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
+  return validTokens && optional(value.stepId, id) && optional(value.requiredResponseLength, (item) => integer(item, 1) && item <= 256) && optional(value.practiceRound, (item) => integer(item, 1)) && optional(value.cellCount, (item) => integer(item, 1) && item <= 256) && optional(value.omissionAllowed, (item) => typeof item === 'boolean') && optional(value.allowRepeatedTokens, (item) => typeof item === 'boolean') && optional(value.exposureGap, (item) => typeof item === 'boolean')
 }
 
 const validBatchObservation = (value: unknown): value is ChcBatchObservationDto => record(value) && id(value.stepId) && validChcObservation(Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'stepId')))
@@ -125,6 +122,7 @@ export const validSubmitPayload = (value: unknown): value is SubmitResponseDto =
 }
 
 export const validChcIntent = (question: AssessmentQuestionDto, intent: AssessmentOperationIntent): boolean => {
+  if (question.recoveryRequired) return question.recoveryReason !== undefined && question.allowedOperations.length === 1 && question.allowedOperations[0] === 'interrupt' && intent.operation === 'interrupt' && intent.reason === question.recoveryReason && intent.observation === undefined
   if (question.interaction.kind !== 'performance') return false
   const step = question.interaction.protocol
   if (!question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') return false
@@ -188,7 +186,7 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
   }
   if (step.event === 'interference') return keys(observation, ['event', 'response', 'observedDurationMs']) && step.unitId === null && step.responseKind === 'ordered' && observation.response?.kind === 'ordered' && !!step.responseTokens && observation.response.tokens.length === step.responseTokens.length && observation.response.tokens.every((token) => typeof token === 'string') && responseValid(observation.response) && duration(observation.observedDurationMs) && timing.durationMs !== null && observation.observedDurationMs >= timing.durationMs
   if (!['acknowledgement', 'presentation', 'study', 'hide', 'retention', 'cue'].includes(step.event)) return false
-  return timing.durationMs === null ? keys(observation, ['event', 'unitId']) : keys(observation, ['event', 'unitId', 'observedDurationMs']) && duration(observation.observedDurationMs)
+  return timing.durationMs === null ? keys(observation, ['event', 'unitId']) : keys(observation, ['event', 'unitId', 'observedDurationMs']) && duration(observation.observedDurationMs) && (step.event === 'study' && step.timing.earlyContinueAllowed === true ? observation.observedDurationMs > 0 : observation.observedDurationMs >= timing.durationMs)
 }
 
 const batchObservationMatches = (step: AssessmentPerformanceActivityStepDto, observation: ChcBatchObservationDto): boolean => {
@@ -203,7 +201,7 @@ const batchObservationMatches = (step: AssessmentPerformanceActivityStepDto, obs
     const timing = resolveStepTiming(step, step.stepId)
     if (!timing.valid) return false
     const required = timing.durationMs !== null
-    return keys(observation, required ? [...optionalUnit, 'observedDurationMs'] : optionalUnit) && (required ? duration(observation.observedDurationMs) : observation.observedDurationMs === undefined)
+    return keys(observation, required ? [...optionalUnit, 'observedDurationMs'] : optionalUnit) && (required ? duration(observation.observedDurationMs) && (step.event === 'study' && step.timing.earlyContinueAllowed === true ? observation.observedDurationMs > 0 : observation.observedDurationMs >= (timing.durationMs ?? 0)) : observation.observedDurationMs === undefined)
   }
   return keys(observation, optionalUnit)
 }

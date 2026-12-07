@@ -35,6 +35,8 @@ export const releasePreparedMedia = (media: AssessmentMediaDto[]) => {
 }
 
 const optionRole = (item: AssessmentMediaDto) => item.role === 'option_icon' || item.role === 'option_image' || item.role === 'option'
+export const essentialChoiceStimulus = (question: AssessmentQuestionDto, media: AssessmentMediaDto) => question.interaction.kind === 'choice' && (question.interaction.responseFamily === 'picture_comparison' || question.presentation.layout === 'image_comparison' || media.role === 'stimulus')
+export const essentialChoiceOption = (choice: AssessmentOptionGroupDto['choices'][number], media: AssessmentMediaDto) => !choice.text?.trim() && !choice.value?.trim() && !choice.pair?.length && !choice.values?.length || media.role === 'option_image'
 export const choiceMedia = (presentation: AssessmentPresentationDto, group: AssessmentOptionGroupDto) => {
   const options = group.choices.map((choice) => {
     const entries = [choice.media, ...presentation.media.filter((item) => item.optionId === choice.optionId)].filter((item): item is AssessmentMediaDto => !!item && (!item.optionId || item.optionId === choice.optionId))

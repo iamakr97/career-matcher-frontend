@@ -2,7 +2,7 @@ import { useRef, useState, type CSSProperties } from 'react'
 import { Check, LoaderCircle } from 'lucide-react'
 import { AssessmentMedia, type MediaReadiness } from '@/components/assessment/AssessmentMedia'
 import { Button } from '@/components/ui/button'
-import { choiceMedia, choicePresentationKind } from '@/lib/assessment-media'
+import { choiceMedia, choicePresentationKind, essentialChoiceOption } from '@/lib/assessment-media'
 import type { OperationOutcome } from '@/hooks/useAssessmentSession'
 import type { AssessmentChoiceInteractionDto, AssessmentQuestionDto } from '@/types/assessment'
 import stronglyNegative from '@/assets/svg/strongly-negative.svg'
@@ -85,9 +85,9 @@ export const ChoiceQuestion = ({ question, interaction, busy, locked, stimulusBl
   const missingCards = kind === 'cards' && (question.presentation.mode === 'visual' || options.some(({ media }) => media.some(visual))) && options.some(({ media }) => !media.some(visual))
   const orphanedRequired = associated?.orphaned.some((item) => item.role === 'option_image' || item.role === 'option' && visual(item)) ?? false
   const invalid = !group || !options.length || interaction.selectionMode !== 'single' || missingResponse || missingCards || unsupportedMedia || orphanedRequired
-  const requiredOptionIds = optionMedia.map((item) => item.mediaId)
+  const requiredOptionIds = options.flatMap(({ choice, media }) => media.filter((item) => essentialChoiceOption(choice, item)).map((item) => item.mediaId))
   const requiredMediaBlocked = stimulusBlocked || invalid || requiredOptionIds.some((id) => readiness[id] !== 'ready')
-  const failed = optionMedia.some((item) => readiness[item.mediaId] === 'failed')
+  const failed = requiredOptionIds.some((id) => readiness[id] === 'failed')
   const canSubmit = question.allowedOperations.includes('submit') && !busy && !locked && !saving && !requiredMediaBlocked
   const submit = async (id: string) => {
     if (sending.current || !canSubmit || !group?.choices.some((choice) => choice.optionId === id)) return

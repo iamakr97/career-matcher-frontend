@@ -160,6 +160,7 @@ export const validPisaResponseShape = (value: unknown): value is PisaResponse =>
   }
 }
 export const validPisaIntent = (question: AssessmentQuestionDto, intent: AssessmentOperationIntent): boolean => {
+  if (question.recoveryRequired) return question.recoveryReason !== undefined && question.allowedOperations.length === 1 && question.allowedOperations[0] === 'interrupt' && intent.operation === 'interrupt' && intent.reason === question.recoveryReason && intent.observation === undefined
   if (question.model !== 'pisa_creative_thinking' || question.interaction.kind !== 'constructed_activity' || !question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') return false
   const editor = question.interaction.editor
   if (intent.operation === 'draft' || intent.operation === 'submit') return question.currentStep === 'editor' && intent.response.kind === 'constructed_activity' && validPisaOutput(intent.response.output, editor, intent.operation === 'submit') && !('observation' in intent)

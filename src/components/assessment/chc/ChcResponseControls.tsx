@@ -44,7 +44,8 @@ export const ChcResponseControls = ({ step, group, media, busy, localLocked = fa
   const grid = chcPositionGrid(step)
   const choices = group ? choiceMedia({ mode: 'mixed', layout: group.layout ?? 'option_list', media, options: [group] }, group).options : []
   const imageChoices = choices.some(({ media: assets }) => assets.some((item) => item.mediaType === 'image' || item.mediaType === 'svg'))
-  const sharedOptionArtwork = media.some((item) => !item.optionId && ['option', 'option_image'].includes(item.role) && (item.mediaType === 'image' || item.mediaType === 'svg')) && choices.every(({ media: assets }) => assets.length === 0)
+  const sharedAssets = media.filter((item) => !item.optionId && ['option', 'option_image'].includes(item.role) && (item.mediaType === 'image' || item.mediaType === 'svg'))
+  const sharedOptionArtwork = sharedAssets.length > 0 && choices.every(({ media: assets }) => assets.length === 0)
   const compactText = !imageChoices && choices.length >= 2 && choices.length <= 5 && choices.every(({ choice }) => { const label = optionLabel(choice).trim(); return label.length > 0 && label.length <= 14 && !label.includes('\n') })
   const optionLayout = choices.length === 2 && (step.taskMode === 'visual_memory' || step.questionType === 'multi_trial_binary' || step.event === 'practice') ? 'choice-grid binary' : imageChoices ? 'choice-grid visual cognitive' : compactText ? 'choice-grid compact' : 'choice-list'
   const columns: CSSProperties & { '--cols': number } = { '--cols': Math.min(choices.length, 5) }
@@ -63,8 +64,8 @@ export const ChcResponseControls = ({ step, group, media, busy, localLocked = fa
   if (!chcResponseAvailable(step, group, presentationOnly)) return <p role="alert" className="text-sm text-destructive">{kind === 'cell' || kind === 'cell_set' ? 'This activity needs an issued mapping between picture regions and response positions. Check its current state.' : 'This activity could not be displayed correctly. Check its current state.'}</p>
   const cellRows = step.stimulus?.cellMediaRows ?? []
   return <div className="mt-3 min-w-0" aria-busy={saving || busy}>
-    {kind === 'option' && <div><p className="answer-instruction">{step.event === 'practice' ? 'Practice response' : 'Choose one answer'}</p><div className={optionLayout} style={columns}>{choices.map(({ choice, media: assets }, index) => {
-      const label = sharedOptionArtwork ? `Option ${String.fromCharCode(65 + index)}` : optionLabel(choice) || `Option image ${index + 1}`
+    {kind === 'option' && <div>{sharedOptionArtwork && <figure className="mb-3 grid justify-items-center gap-2" aria-label="Shared answer artwork">{sharedAssets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}:${mediaAttempt}`} media={item} variant="chc-stimulus" alt="Answer choices" retryable={false} onAvailability={(_id, _ready, status) => onMediaAvailability(item.mediaId, item.url, status)} />)}</figure>}<p className="answer-instruction">{step.event === 'practice' ? 'Practice response' : 'Choose one answer'}</p><div className={optionLayout} style={columns}>{choices.map(({ choice, media: assets }, index) => {
+      const label = optionLabel(choice) || `Option ${index + 1}`
       const active = selected === choice.optionId
       return <button key={choice.optionId} type="button" aria-label={label} aria-pressed={active} disabled={unavailable} onClick={() => { if (sent.current || unavailable) return; setSelected(choice.optionId); void answer({ kind: 'option', optionId: choice.optionId }) }} className={`option flex min-w-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${imageChoices ? 'flex-col items-center gap-1 text-center' : 'items-center gap-3'} ${active ? 'selected' : ''}`}>
         {optionLayout === 'choice-list' && <span className="indicator" aria-hidden="true" />}

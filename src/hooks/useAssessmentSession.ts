@@ -3,13 +3,14 @@ import { useNavigate } from 'react-router'
 import { assessmentError, type AssessmentError } from '@/lib/assessment-errors'
 import { validChcIntent, validSubmitPayload } from '@/lib/chc-contract'
 import { equalPisaValue, validPisaIntent } from '@/lib/pisa-contract'
+import { essentialChoiceOption, essentialChoiceStimulus, choiceMedia } from '@/lib/assessment-media'
 import { useCreateAssessmentMutation, useGenerateReportMutation, useLazyGetAssessmentQuery, useLazyGetAssessmentReportQuery, useSubmitResponseMutation } from '@/services/assessmentApi'
 import type { AssessmentOperationIntent, AssessmentParticipant, AssessmentReportResponseDto, AssessmentStateDto, SubmitResponseDto } from '@/types/assessment'
 
 type Operation = 'idle' | 'loading' | 'registering' | 'submitting' | 'checking' | 'report' | 'generating'
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 export type OperationOutcome = 'accepted' | 'reconciled' | 'rejected' | 'uncertain' | 'not_sent'
-export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number }
+export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number; technicalMediaFailure?: true }
 export interface AssessmentLocalRecoveryMarker { assessmentId: string; attemptId: string; boundaryStep: string; stateRevision: number }
 const processing = (state: AssessmentStateDto) => ['awaiting_evaluation', 'generating_report'].includes(state.phase)
 export const awaitingConfirmation = (state: AssessmentStateDto) => state.status === 'active' && state.phase === 'finalizing_scientific_results' && state.activeModel === null && state.currentQuestion === null && state.models.length > 0 && state.models.every((model) => model.administrationFinalized) && !state.reportGenerated && state.reportId === null && state.reportStatus === null && state.reportStage === null
@@ -305,10 +306,19 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const submitOperation = async (intent: AssessmentOperationIntent, issued: AssessmentOperationBinding): Promise<OperationOutcome> => {
     const saved = current.current
     const question = saved?.currentQuestion
-    if (!owned(assessmentId, generation.current) || issued.assessmentId !== assessmentId || !saved || !question || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== saved.stateRevision || flight.current || pending.current || saved.phase !== 'administering' || saved.status !== 'active' || !question.allowedOperations.includes(intent.operation) || question.recoveryRequired && intent.operation !== 'interrupt') {
+    const authorizedRecovery = !!question?.recoveryRequired && intent.operation === 'interrupt' && !!question.recoveryReason && intent.reason === question.recoveryReason && intent.observation === undefined && question.allowedOperations.length === 1 && question.allowedOperations[0] === 'interrupt'
+    const choiceInteraction = question?.interaction.kind === 'choice' ? question.interaction : null
+    const choiceGroup = choiceInteraction ? question?.presentation.options.find((group) => group.groupId === choiceInteraction.optionGroupId) : undefined
+    const essentialOptionFailed = !!question && !!choiceGroup && choiceMedia(question.presentation, choiceGroup).options.some(({ choice, media }) => media.some((item) => essentialChoiceOption(choice, item)))
+    const essentialStimulusFailed = !!question && question.interaction.kind === 'choice' && question.presentation.media.some((item) => essentialChoiceStimulus(question, item))
+    const choiceMediaFailure = !!question && !question.recoveryRequired && choiceInteraction !== null && issued.technicalMediaFailure === true && intent.operation === 'interrupt' && intent.reason === 'MEDIA_LOAD_FAILED' && intent.observation === undefined && (essentialOptionFailed || essentialStimulusFailed)
+    if (!owned(assessmentId, generation.current) || issued.assessmentId !== assessmentId || !saved || !question || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== saved.stateRevision || flight.current || pending.current || saved.phase !== 'administering' || saved.status !== 'active' || (question.recoveryRequired ? !authorizedRecovery : !question.allowedOperations.includes(intent.operation) && !choiceMediaFailure)) {
       trace('stale callback', null, saved ?? undefined, 'not_sent')
       return 'not_sent'
     }
+    if (question.recoveryRequired && !authorizedRecovery) return 'not_sent'
+    if (intent.operation === 'interrupt' && !authorizedRecovery && !choiceMediaFailure) return 'not_sent'
+    if (question.interaction.kind === 'unavailable' && !authorizedRecovery) return 'not_sent'
     if (question.interaction.kind === 'choice') {
       if (intent.operation !== 'submit' || intent.response.kind !== 'choice' || question.interaction.selectionMode !== 'single') return 'not_sent'
       const groupId = question.interaction.optionGroupId

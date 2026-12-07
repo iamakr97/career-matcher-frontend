@@ -22,6 +22,11 @@ const count = (value: unknown): value is number => Number.isSafeInteger(value) &
 const date = (value: unknown): value is string | null => value === null || (string(value) && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value)))
 const member = (value: unknown, choices: string[]): value is string => string(value) && choices.includes(value)
 const optional = (value: unknown): boolean => value === undefined || string(value)
+const safeUrls = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.every(safeUrls)
+  if (!record(value)) return true
+  return Object.entries(value).every(([key, item]) => (key !== 'url' || safeMediaUrl(item)) && safeUrls(item))
+}
 
 export class AssessmentContractError extends Error { constructor() { super('The assessment service returned an unexpected response.') } }
 const requireValid = (valid: boolean): void => { if (!valid) throw new AssessmentContractError() }
@@ -40,7 +45,7 @@ const presentation = (value: unknown): boolean => {
   }
   return true
 }
-const validTiming = (value: unknown): boolean => record(value) && typeof value.requiresElapsedMs === 'boolean' && ['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => value[key] === null || Number.isFinite(value[key]) && Number(value[key]) >= 0) && (value.playbackLimit === null || Number.isSafeInteger(value.playbackLimit) && Number(value.playbackLimit) >= 1) && typeof value.allowReplay === 'boolean' && typeof value.studyVisibleDuringResponse === 'boolean'
+const validTiming = (value: unknown): boolean => record(value) && typeof value.requiresElapsedMs === 'boolean' && (value.earlyContinueAllowed === undefined || typeof value.earlyContinueAllowed === 'boolean') && ['studyExposureMs', 'perTokenExposureMs', 'interTokenGapMs', 'retentionDelayMs', 'ruleCueExposureMs', 'interferenceDurationMs', 'responseWindowMs', 'interUnitGapMs'].every((key) => value[key] === null || Number.isFinite(value[key]) && Number(value[key]) >= 0) && (value.playbackLimit === null || Number.isSafeInteger(value.playbackLimit) && Number(value.playbackLimit) >= 1) && typeof value.allowReplay === 'boolean' && typeof value.studyVisibleDuringResponse === 'boolean'
 const validActivity = (value: unknown, currentStep: string, allowed: unknown, recovery: boolean): boolean => {
   if (!record(value) || !bounded(value.boundaryStep) || value.boundaryStep !== currentStep || !member(value.checkpoint, ['practice', 'final']) || !record(value.introduction) || !Array.isArray(value.steps) || value.steps.length === 0 || value.steps.length > 256) return false
   const introduction = value.introduction
@@ -54,7 +59,12 @@ const validActivity = (value: unknown, currentStep: string, allowed: unknown, re
   const requirements = value.practiceRequirements
   if (requirements !== undefined && (!record(requirements) || !Number.isSafeInteger(requirements.maxPracticeRounds) || Number(requirements.maxPracticeRounds) < 1 || !Number.isSafeInteger(requirements.requiredCorrectInFinalRound) || Number(requirements.requiredCorrectInFinalRound) < 0 || !Number.isSafeInteger(requirements.practiceUnitCount) || Number(requirements.practiceUnitCount) < 1 || Number(requirements.requiredCorrectInFinalRound) > Number(requirements.practiceUnitCount))) return false
   const feedback = value.practiceFeedback
-  if (feedback !== undefined && (!record(feedback) || !Number.isSafeInteger(feedback.round) || Number(feedback.round) < 1 || !Number.isSafeInteger(feedback.correct) || Number(feedback.correct) < 0 || !Number.isSafeInteger(feedback.required) || Number(feedback.required) < 0 || record(requirements) && (Number(feedback.round) > Number(requirements.maxPracticeRounds) || Number(feedback.correct) > Number(requirements.practiceUnitCount) || Number(feedback.required) > Number(requirements.practiceUnitCount)))) return false
+  if (feedback !== undefined) {
+    const feedbackItems = record(feedback) ? feedback.items : undefined
+    const itemIds = Array.isArray(feedbackItems) ? feedbackItems.map((item) => record(item) ? item.unitId : null) : []
+    const feedbackValid = record(feedback) && Number.isSafeInteger(feedback.round) && Number(feedback.round) >= 1 && Number(feedback.round) <= 256 && Number.isSafeInteger(feedback.correct) && Number(feedback.correct) >= 0 && Number(feedback.correct) <= 256 && Number.isSafeInteger(feedback.required) && Number(feedback.required) >= 0 && Number(feedback.required) <= 256 && (feedback.items === undefined || Array.isArray(feedback.items) && feedback.items.length <= 256 && feedback.items.every((item) => record(item) && bounded(item.unitId) && typeof item.correct === 'boolean') && new Set(itemIds).size === itemIds.length) && (feedback.itemCorrect === undefined || typeof feedback.itemCorrect === 'boolean' && bounded(feedback.unitId)) && (feedback.unitId === undefined || bounded(feedback.unitId)) && ['passed', 'retryRequired', 'maxRoundsReached'].every((key) => feedback[key] === undefined || typeof feedback[key] === 'boolean') && (!record(requirements) || Number(feedback.round) <= Number(requirements.maxPracticeRounds) && Number(feedback.correct) <= Number(requirements.practiceUnitCount) && Number(feedback.required) <= Number(requirements.practiceUnitCount) && (!Array.isArray(feedbackItems) || feedbackItems.length <= Number(requirements.practiceUnitCount)))
+    if (!feedbackValid) return false
+  }
   if (record(requirements) && value.checkpoint === 'practice' && value.steps.filter((step) => record(step) && step.event === 'practice').length !== requirements.practiceUnitCount) return false
   if (recovery) return Array.isArray(allowed) && allowed.length === 1 && allowed[0] === 'interrupt'
   const expectedOperation = value.checkpoint === 'practice' ? 'step' : 'submit'
@@ -71,7 +81,18 @@ const question = (value: unknown): boolean => {
   if (!record(value) || !string(value.attemptId) || !/^[a-fA-F0-9]{24}$/.test(value.attemptId) || !bounded(value.questionId) || !member(value.model, models) || !bounded(value.currentStep) || typeof value.recoveryRequired !== 'boolean' || value.isAdditionalQuestion !== undefined && typeof value.isAdditionalQuestion !== 'boolean' || !Array.isArray(value.allowedOperations) || !value.allowedOperations.every((item) => member(item, operations)) || ![value.questionText, value.description, value.helperText, value.instructions].every(optional)) return false
   const p = value.presentation
   const i = value.interaction
-  if (!presentation(p) || !record(i)) return false
+  if (!presentation(p) || !record(i) || value.recoveryReason !== undefined && !member(value.recoveryReason, ['QUESTION_DEFINITION_UNAVAILABLE', 'QUESTION_UNAVAILABLE'])) return false
+  if (value.recoveryRequired) {
+    if (!value.recoveryReason || value.allowedOperations.length !== 1 || value.allowedOperations[0] !== 'interrupt') return false
+    if (!safeUrls(i) || !safeUrls(p)) return false
+    if (i.kind === 'unavailable') return member(i.originalKind, ['choice', 'performance', 'constructed_activity']) && (value.recoveryReason === 'QUESTION_DEFINITION_UNAVAILABLE' || value.recoveryReason === 'QUESTION_UNAVAILABLE')
+    if (value.recoveryReason !== 'QUESTION_UNAVAILABLE') return false
+    if (i.kind === 'choice') return value.model !== 'chc' && value.model !== 'pisa_creative_thinking' && (i.responseFamily === undefined || member(i.responseFamily, families))
+    if (i.kind === 'performance') return value.model === 'chc'
+    if (i.kind === 'constructed_activity') return value.model === 'pisa_creative_thinking'
+    return false
+  }
+  if (value.recoveryReason !== undefined || i.kind === 'unavailable') return false
   if (i.kind === 'choice') {
     if (!member(i.responseFamily, families) || !bounded(i.optionGroupId) || !member(i.selectionMode, ['single', 'multiple'])) return false
   } else if (i.kind === 'performance') {

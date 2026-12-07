@@ -211,11 +211,14 @@
 .learner-app .response-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .learner-app .response-actions>div{display:flex;gap:8px;flex-wrap:wrap}
 .learner-app .channel-grid{display:grid;grid-template-columns:1fr 1fr;width:min(500px,100%);gap:18px}
-.learner-app .channel{border:1px solid var(--border);border-radius:12px;padding:15px;min-height:170px;display:flex;flex-direction:column;align-items:center;gap:20px}
+.learner-app .channel{border:0;border-radius:0;padding:8px 4px;min-height:0;display:flex;flex-direction:column;align-items:center;gap:12px}
 .learner-app .channel h3{font-size:14px}
 .learner-app .channel .shape-token{width:80px;height:80px}
 .learner-app .study-pairs{display:grid;grid-template-columns:1fr 1fr;gap:16px;width:100%}
 .learner-app .pair{display:flex;align-items:center;justify-content:center;gap:20px;border:1px solid var(--border);border-radius:12px;padding:16px}
+.learner-app .cue-token{display:grid;min-height:0;place-items:center;padding:5px 8px;font-size:20px}
+.learner-app .study-facts>div{padding:0;line-height:1.5}
+.learner-app .small-token-pair{display:flex;align-items:center;gap:10px;width:fit-content;max-width:100%;padding:4px 0}
 @media(max-width:560px){
  .learner-app .token-row{gap:8px}
  .learner-app .token-btn{min-width:55px;min-height:55px;padding:6px}
@@ -307,11 +310,14 @@
 .learner-app .choice-grid .answer-text{font-size:15px}
 .learner-app .choice-grid.scale .option{min-height:62px;padding:10px 7px}
 .learner-app .choice-grid.scale.reactions .option{min-height:92px;padding:12px 7px}
+.learner-app .choice-grid.scale.reactions .option{justify-content:flex-start;gap:7px}
+.learner-app .choice-grid.scale.reactions .option-visual{height:40px;flex:none;align-content:center}
+.learner-app .choice-grid.scale.reactions .answer-text{display:flex;min-height:2.7em;flex:1;align-items:center;justify-content:center;line-height:1.25}
 .learner-app .reaction-face{width:39px;height:39px;stroke-width:1.7}
 .learner-app .choice-grid .option-state{top:7px;right:7px}
 .learner-app .comparison{--compare-height:min(31vh,248px);width:100%;max-width:none;margin:0 auto 15px;display:flex;align-items:flex-start;justify-content:center;gap:14px}
-.learner-app .comparison figure{flex:1 1 0;min-width:0;width:calc((100% - 14px)/2);border-radius:11px;overflow:hidden;margin:0}
-.learner-app .comparison img{display:block;width:100%;height:auto;max-height:none;aspect-ratio:auto;object-fit:contain;border:0}
+.learner-app .comparison figure{flex:0 1 min(calc((100% - 14px)/2),calc(var(--compare-height)*var(--picture-ratio,1.333)));min-width:0;width:min(calc((100% - 14px)/2),calc(var(--compare-height)*var(--picture-ratio,1.333)));border-radius:11px;overflow:hidden;margin:0}
+.learner-app .comparison img{display:block;width:100%;height:var(--compare-height);max-height:var(--compare-height);aspect-ratio:auto;object-fit:contain;border:0}
 .learner-app .comparison figcaption{padding:7px;font-size:14px;font-weight:550}
 .learner-app .choice-grid.illustrated{grid-template-columns:repeat(2,minmax(0,1fr));max-width:min(770px,100%);gap:12px}
 .learner-app .choice-grid.illustrated .option{padding:0;gap:0;overflow:hidden;justify-content:flex-start}
@@ -403,8 +409,6 @@
 .learner-app .trial-graphic{max-width:100%;margin-bottom:9px}
 .learner-app .trial-note{margin-top:6px;font-size:14px}
 .learner-app .question-actions{margin-top:13px}
-.learner-app .question-enter .answer-area,.learner-app .question-enter .question-media,.learner-app .question-enter .comparison{animation:question-in .15s ease-out both}
-@keyframes question-in{from{opacity:.75;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
 @media(min-width:760px) and (max-height:800px){
  .learner-app .top-inner{min-height:49px}
  .learner-app .progress-zone{padding-top:12px}
@@ -485,7 +489,7 @@
  .learner-app .milestone-cta{flex-direction:column;gap:9px}
  .learner-app .milestone-path{gap:7px 10px}
 }
-@media(prefers-reduced-motion:reduce){.learner-app .question-enter .answer-area,.learner-app .question-enter .question-media,.learner-app .question-enter .comparison{animation:none}.learner-app .option{transition:none}}
+@media(prefers-reduced-motion:reduce){.learner-app .option{transition:none}}
 
 @media(min-width:1000px) and (max-height:800px){
  .learner-app .choice-grid.illustrated{grid-template-columns:repeat(4,minmax(0,1fr));max-width:100%;gap:12px}

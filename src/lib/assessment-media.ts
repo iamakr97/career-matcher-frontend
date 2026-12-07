@@ -7,6 +7,14 @@ const prepared = new Map<string, { source: string; resource: string }>()
 const owners = new Map<string, number>()
 const releases = new Map<string, number>()
 export const preparedMediaSource = (media: AssessmentMediaDto) => prepared.get(media.url)?.source
+export const invalidatePreparedMedia = (media: AssessmentMediaDto) => {
+  const entry = prepared.get(media.url)
+  if (!entry) return
+  prepared.delete(media.url)
+  window.clearTimeout(releases.get(media.url) ?? 0)
+  releases.delete(media.url)
+  URL.revokeObjectURL(entry.resource)
+}
 export const acquirePreparedMedia = (media: AssessmentMediaDto[]) => {
   for (const url of new Set(media.map((item) => item.url))) {
     const release = releases.get(url)
@@ -35,8 +43,39 @@ export const releasePreparedMedia = (media: AssessmentMediaDto[]) => {
 }
 
 const optionRole = (item: AssessmentMediaDto) => item.role === 'option_icon' || item.role === 'option_image' || item.role === 'option'
-export const essentialChoiceStimulus = (question: AssessmentQuestionDto, media: AssessmentMediaDto) => question.interaction.kind === 'choice' && (question.interaction.responseFamily === 'picture_comparison' || question.presentation.layout === 'image_comparison' || media.role === 'stimulus')
-export const essentialChoiceOption = (choice: AssessmentOptionGroupDto['choices'][number], media: AssessmentMediaDto) => !choice.text?.trim() && !choice.value?.trim() && !choice.pair?.length && !choice.values?.length || media.role === 'option_image'
+export const assessmentMediaIdentity = (item: AssessmentMediaDto) => `${item.mediaId}:${item.mediaType}:${item.url}:${item.fallback?.mediaType ?? ''}:${item.fallback?.url ?? ''}`
+export const essentialChoiceStimulus = (question: AssessmentQuestionDto, _media: AssessmentMediaDto) => question.interaction.kind === 'choice'
+export const essentialChoiceOption = (choice: AssessmentOptionGroupDto['choices'][number], _media: AssessmentMediaDto) => !choice.text?.trim() && !choice.value?.trim() && !choice.pair?.length && !choice.values?.length
+export const essentialChoiceMedia = (question: AssessmentQuestionDto): AssessmentMediaDto[] => {
+  if (question.interaction.kind !== 'choice') return []
+  const interaction = question.interaction
+  const group = question.presentation.options.find((item) => item.groupId === interaction.optionGroupId)
+  if (!group) return []
+  const resolved = choiceMedia(question.presentation, group)
+  const stimulus = resolved.stimulus.filter((item) => item.role !== 'supporting' && essentialChoiceStimulus(question, item))
+  const options = resolved.options.flatMap(({ choice, media }) => media.filter((item) => essentialChoiceOption(choice, item)))
+  const seen = new Set<string>()
+  return [...stimulus, ...options].filter((item) => {
+    const key = assessmentMediaIdentity(item)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+export const choiceMediaFailureResources = (question: AssessmentQuestionDto): AssessmentMediaDto[] => {
+  if (question.interaction.kind !== 'choice') return []
+  const interaction = question.interaction
+  const group = question.presentation.options.find((item) => item.groupId === interaction.optionGroupId)
+  if (!group) return []
+  const resolved = choiceMedia(question.presentation, group)
+  const stimulus = resolved.stimulus.filter((item) => item.role !== 'supporting' && essentialChoiceStimulus(question, item))
+  const options = resolved.options.flatMap(({ choice, media }) => {
+    const hasText = !!(choice.text?.trim() || choice.value?.trim() || choice.pair?.length || choice.values?.length)
+    return hasText ? [] : media.filter((item) => essentialChoiceOption(choice, item))
+  })
+  const keys = new Set([...stimulus, ...options].map(assessmentMediaIdentity))
+  return essentialChoiceMedia(question).filter((item) => keys.has(assessmentMediaIdentity(item)))
+}
 export const choiceMedia = (presentation: AssessmentPresentationDto, group: AssessmentOptionGroupDto) => {
   const options = group.choices.map((choice) => {
     const entries = [choice.media, ...presentation.media.filter((item) => item.optionId === choice.optionId)].filter((item): item is AssessmentMediaDto => !!item && (!item.optionId || item.optionId === choice.optionId))

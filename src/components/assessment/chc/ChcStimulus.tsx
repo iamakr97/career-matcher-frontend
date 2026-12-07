@@ -1,24 +1,14 @@
 import { AssessmentMedia, type MediaReadiness } from '@/components/assessment/AssessmentMedia'
-import { chcStimulusMedia } from '@/components/assessment/chc/chc-media'
+import { chcResponseCompositeArtwork, chcStimulusMedia, resolveChcToken } from '@/components/assessment/chc/chc-media'
 import type { AssessmentMediaDto, AssessmentPerformanceStepDto } from '@/types/assessment'
 
 interface Props { step: AssessmentPerformanceStepDto; media: AssessmentMediaDto[]; visible: boolean; questionText?: string; mediaAttempt?: number; onMediaAvailability: (id: string, url: string, readiness: MediaReadiness) => void }
-const authoredGlyphs: Record<string, string> = { wave: '∿', fork: '⋔', dot_bar: '•━', ring: '○', double_diamond: '◇◇', cross: '✕' }
-export const chcTokenCanRender = (token: string, step?: AssessmentPerformanceStepDto) => {
-  if (step?.stimulus?.tokenBindings?.some((item) => item.token === token)) return true
-  if (token in authoredGlyphs) return true
-  if (/^\d+(?:\.\d+)?$/.test(token.trim())) return true
-  if (!token.trim() || token.includes('_') || /\.(?:svg|png|jpe?g|webp)$/i.test(token)) return false
-  return !step || !['picture_pattern_selection', 'shape_spatial', 'learn_remember'].includes(step.responseFamily) || !/^(?:star|square|triangle|circle|diamond|striped|dotted)\b/i.test(token.trim())
-}
+export const chcTokenCanRender = (token: string, step?: AssessmentPerformanceStepDto) => resolveChcToken(token, step).kind !== 'unavailable'
 export const ChcShapeToken = ({ token, step, onMediaAvailability }: { token: string; step?: AssessmentPerformanceStepDto; onMediaAvailability?: Props['onMediaAvailability'] }) => {
-  const binding = step?.stimulus?.tokenBindings?.find((item) => item.token === token)
-  if (binding) return <AssessmentMedia media={binding.media} variant="chc-option" alt="" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability?.(binding.media.mediaId, binding.media.url, readiness)} />
-  const currentToken = step?.stimulus?.current ?? step?.stimulus?.currentEvent?.token ?? (step?.stimulus?.tokens?.length === 1 ? step.stimulus.tokens[0] : undefined)
-  const explicitMedia = currentToken === token ? step?.stimulus?.media ?? step?.stimulus?.tokenMedia : undefined
-  if (explicitMedia && (explicitMedia.mediaType === 'image' || explicitMedia.mediaType === 'svg')) return <AssessmentMedia media={explicitMedia} variant="chc-option" alt="" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability?.(explicitMedia.mediaId, explicitMedia.url, readiness)} />
-  if (token in authoredGlyphs) return <span role="img" aria-label="Study symbol" className="text-3xl leading-none text-blue-700">{authoredGlyphs[token]}</span>
-  return chcTokenCanRender(token, step) ? <span className="break-words [overflow-wrap:anywhere]">{token}</span> : null
+  const resolved = resolveChcToken(token, step)
+  if (resolved.kind === 'media') return <AssessmentMedia media={resolved.media} variant="chc-option" alt="" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability?.(resolved.media.mediaId, resolved.media.url, readiness)} />
+  if (resolved.kind === 'glyph') return <span role="img" aria-label="Study symbol" className="text-3xl leading-none text-blue-700">{resolved.glyph}</span>
+  return resolved.kind === 'text' ? <span className="break-words [overflow-wrap:anywhere]">{resolved.text}</span> : null
 }
 const TokenRow = ({ tokens, step, onMediaAvailability }: { tokens: string[]; step: AssessmentPerformanceStepDto; onMediaAvailability: Props['onMediaAvailability'] }) => <div className="token-row">{tokens.map((token, index) => <span key={`${index}:${token}`} className="shape-token"><ChcShapeToken token={token} step={step} onMediaAvailability={onMediaAvailability} /></span>)}</div>
 export const ChcStimulus = ({ step, media, visible, questionText, mediaAttempt = 0, onMediaAvailability }: Props) => {
@@ -31,9 +21,10 @@ export const ChcStimulus = ({ step, media, visible, questionText, mediaAttempt =
   }
   const s = step.stimulus
   const assets = chcStimulusMedia(step, media)
+  const responseOwned = new Set(chcResponseCompositeArtwork(step, media, true).map((item) => `${item.mediaId}:${item.mediaType}:${item.url}:${item.fallback?.url ?? ''}`))
   const targetAssets = media.filter((item) => !item.optionId && item.role === 'baseline' && (item.mediaType === 'image' || item.mediaType === 'svg'))
   const boundTokenAssets = new Set(s?.tokenBindings?.map((binding) => `${binding.media.mediaId}:${binding.media.url}`) ?? [])
-  const visibleAssets = assets.filter((item) => item.role !== 'baseline' && !boundTokenAssets.has(`${item.mediaId}:${item.url}`))
+  const visibleAssets = assets.filter((item) => item.role !== 'baseline' && !boundTokenAssets.has(`${item.mediaId}:${item.url}`) && !responseOwned.has(`${item.mediaId}:${item.mediaType}:${item.url}:${item.fallback?.url ?? ''}`))
   const hasCompositeArtwork = visibleAssets.some((item) => item.role === 'stimulus' || item.mediaId === s?.media?.mediaId || item.mediaId === s?.tokenMedia?.mediaId)
   const sampleMedia = step.stimulus?.sampleMedia
   const gridRows = s?.gridRows ?? 0
@@ -45,12 +36,12 @@ export const ChcStimulus = ({ step, media, visible, questionText, mediaAttempt =
   const currentPhase = ['study', 'cue', 'interference', 'presentation', 'response', 'practice'].includes(step.event)
   if (step.event === 'presentation' && !s?.text && !s?.cue && !s?.candidate && !s?.sample && !s?.sampleMedia && !s?.current && !s?.currentEvent && !s?.cells?.length && !s?.responseCells?.length && !s?.cellMediaRows?.some((row) => row.length > 0) && visibleAssets.length === 0 && targetAssets.length === 0) return null
   const issuedTokens = s?.tokens ?? s?.numberTokens?.map(String) ?? []
-  const currentTokens = step.event === 'study' && (step.timing.studyExposureMs !== null || step.timing.perTokenExposureMs !== null) ? issuedTokens.slice(0, 1) : issuedTokens
+  const currentTokens = issuedTokens
   const hasContent = !!(currentPhase && (s?.text && s.text.replace(/\s+/g, ' ').trim() !== questionText?.replace(/\s+/g, ' ').trim() || s?.cue && !hasCompositeArtwork && chcTokenCanRender(s.cue, step) || s?.currentEvent || s?.current && !hasCompositeArtwork) || study && (s?.studyText || s?.studyPairs?.length || s?.studyFacts?.length || highlight || rowA && s?.rowA?.length || rowB && s?.rowB?.length) || (study || step.event === 'interference' || step.event === 'presentation') && currentTokens.length || step.event === 'presentation' && (s?.cells?.length || s?.cellMediaRows?.length) || targetAssets.length || visibleAssets.length || sampleMedia || ['presentation', 'response', 'practice'].includes(step.event) && (s?.sample || s?.candidate))
   if (!hasContent) return null
   return <div className="mt-3 grid w-full min-w-0 gap-3" aria-label="Current activity material">
     {currentPhase && s?.text && s.text.replace(/\s+/g, ' ').trim() !== questionText?.replace(/\s+/g, ' ').trim() && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{s.text}</p>}
-    {currentPhase && s?.cue && !hasCompositeArtwork && chcTokenCanRender(s.cue, step) && <div className="rounded-xl border border-slate-200 bg-white p-4 text-center font-medium"><ChcShapeToken token={s.cue} step={step} onMediaAvailability={onMediaAvailability} /></div>}
+    {currentPhase && s?.cue && !hasCompositeArtwork && chcTokenCanRender(s.cue, step) && <div className="cue-token text-center font-medium"><ChcShapeToken token={s.cue} step={step} onMediaAvailability={onMediaAvailability} /></div>}
     {study && s?.studyText && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{s.studyText}</p>}
     {currentPhase && s?.currentEvent && !hasCompositeArtwork && <div className="channel-grid">{['A', 'B'].includes(s.currentEvent.channel) ? ['A', 'B'].map((channel) => <div key={channel} className="channel"><h3>Row {channel}</h3>{s.currentEvent?.channel === channel && <span className="shape-token"><ChcShapeToken token={s.currentEvent.token} step={step} onMediaAvailability={onMediaAvailability} /></span>}</div>) : <div className="channel"><h3>{s.currentEvent.channel}</h3><span className="shape-token"><ChcShapeToken token={s.currentEvent.token} step={step} onMediaAvailability={onMediaAvailability} /></span></div>}</div>}
     {currentPhase && s?.current && !s.currentEvent && !hasCompositeArtwork && <div className="focus-stage"><span className="shape-token"><ChcShapeToken token={s.current} step={step} onMediaAvailability={onMediaAvailability} /></span></div>}
@@ -60,9 +51,9 @@ export const ChcStimulus = ({ step, media, visible, questionText, mediaAttempt =
     {study && highlight && gridRows > 0 && gridColumns > 0 && <div className="recall-grid" style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0,1fr))` }}>{Array.from({ length: gridRows * gridColumns }, (_, index) => <span key={index} className={`cell ${highlight === `r${Math.floor(index / gridColumns) + 1}c${index % gridColumns + 1}` ? 'active' : ''}`} />)}</div>}
     {rowA && s?.rowA && !hasCompositeArtwork && <div><p className="mb-2 text-sm font-medium">Row A</p><TokenRow tokens={s.rowA} step={step} onMediaAvailability={onMediaAvailability} /></div>}{rowB && s?.rowB && !hasCompositeArtwork && <div><p className="mb-2 text-sm font-medium">Row B</p><TokenRow tokens={s.rowB} step={step} onMediaAvailability={onMediaAvailability} /></div>}
     {study && s?.studyPairs && <div className="study-pairs">{s.studyPairs.map((pair, index) => <div key={index} className={`pair ${step.phase === 'study_card_B' ? 'border-dashed' : ''}`}>{pair.context && <p className="small">{pair.context}</p>}<p className="text-xs font-medium text-slate-500">Cue</p><ChcShapeToken token={pair.cue} step={step} onMediaAvailability={onMediaAvailability} />{pair.target && <><p className="text-xs font-medium text-slate-500">Target</p><ChcShapeToken token={pair.target} step={step} onMediaAvailability={onMediaAvailability} /></>}{pair.targetSequence && <><p className="text-xs font-medium text-slate-500">Target sequence</p><TokenRow tokens={pair.targetSequence} step={step} onMediaAvailability={onMediaAvailability} /></>}</div>)}</div>}
-    {study && s?.studyFacts && <div className="grid gap-2">{s.studyFacts.map((fact, index) => <div key={index} className="rounded-lg border p-3 text-sm">{Object.entries(fact).map(([name, value]) => value && <p key={name}><span className="font-medium capitalize">{name}: </span>{value}</p>)}</div>)}</div>}
+    {study && s?.studyFacts && <div className="study-facts grid gap-2">{s.studyFacts.map((fact, index) => <div key={index} className="text-sm">{Object.entries(fact).map(([name, value]) => value && <p key={name}><span className="font-medium capitalize">{name}: </span>{value}</p>)}</div>)}</div>}
     {targetAssets.map((item) => <figure key={`target:${item.mediaId}:${item.url}`} className="mx-auto grid w-full max-w-[850px] justify-items-center gap-1"><figcaption className="text-xs text-slate-600">Target</figcaption><AssessmentMedia media={item} variant="chc-stimulus" alt="Target pattern" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(item.mediaId, item.url, readiness)} /></figure>)}
-    {!hasCompositeArtwork && ['presentation', 'response', 'practice'].includes(step.event) && s?.sample && <div className="rounded-lg border p-3"><p className="mb-1 text-xs font-medium text-slate-500">Sample</p><ChcShapeToken token={s.sample} step={step} onMediaAvailability={onMediaAvailability} /></div>}{!hasCompositeArtwork && ['presentation', 'response', 'practice'].includes(step.event) && s?.candidate && <div className="rounded-lg border p-3"><p className="mb-1 text-xs font-medium text-slate-500">Candidate</p><ChcShapeToken token={s.candidate} step={step} onMediaAvailability={onMediaAvailability} /></div>}
+    {!hasCompositeArtwork && ['presentation', 'response', 'practice'].includes(step.event) && s?.sample && <div className="small-token-pair"><p className="small">Sample</p><ChcShapeToken token={s.sample} step={step} onMediaAvailability={onMediaAvailability} /></div>}{!hasCompositeArtwork && ['presentation', 'response', 'practice'].includes(step.event) && s?.candidate && <div className="small-token-pair"><p className="small">Candidate</p><ChcShapeToken token={s.candidate} step={step} onMediaAvailability={onMediaAvailability} /></div>}
     {sampleMedia && (step.event === 'presentation' || !['cell', 'cell_set'].includes(step.responseKind ?? '')) && ['presentation', 'response', 'practice', 'study'].includes(step.event) && <figure className="mx-auto grid w-full max-w-[850px] justify-items-center gap-1"><figcaption className="text-xs text-slate-600">Sample</figcaption><AssessmentMedia media={sampleMedia} variant="chc-stimulus" alt="Sample pattern" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(sampleMedia.mediaId, sampleMedia.url, readiness)} /></figure>}
     {visibleAssets.length > 0 && <div className={step.event === 'study' ? 'focus-stage' : step.event === 'cue' || step.event === 'response' || step.event === 'practice' ? 'stimulus compact' : 'stimulus'} style={{ justifyItems: s?.position === 'left' ? 'start' : s?.position === 'right' ? 'end' : 'center' }}>{visibleAssets.map((item) => <AssessmentMedia key={`${item.mediaId}:${item.url}:${mediaAttempt}`} media={item} variant="chc-stimulus" position={s?.position === 'left' || s?.position === 'right' ? s.position : 'center'} alt="Current activity picture" retryable={false} onAvailability={(_id, _ready, readiness) => onMediaAvailability(item.mediaId, item.url, readiness)} />)}</div>}
   </div>

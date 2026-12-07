@@ -186,7 +186,7 @@ export const validChcIntent = (question: AssessmentQuestionDto, intent: Assessme
   }
   if (step.event === 'interference') return keys(observation, ['event', 'response', 'observedDurationMs']) && step.unitId === null && step.responseKind === 'ordered' && observation.response?.kind === 'ordered' && !!step.responseTokens && observation.response.tokens.length === step.responseTokens.length && observation.response.tokens.every((token) => typeof token === 'string') && responseValid(observation.response) && duration(observation.observedDurationMs) && timing.durationMs !== null && observation.observedDurationMs >= timing.durationMs
   if (!['acknowledgement', 'presentation', 'study', 'hide', 'retention', 'cue'].includes(step.event)) return false
-  return timing.durationMs === null ? keys(observation, ['event', 'unitId']) : keys(observation, ['event', 'unitId', 'observedDurationMs']) && duration(observation.observedDurationMs) && (step.event === 'study' && step.timing.earlyContinueAllowed === true ? observation.observedDurationMs > 0 : observation.observedDurationMs >= timing.durationMs)
+  return timing.durationMs === null ? keys(observation, ['event', 'unitId']) : keys(observation, ['event', 'unitId', 'observedDurationMs']) && duration(observation.observedDurationMs) && observation.observedDurationMs >= timing.durationMs
 }
 
 const batchObservationMatches = (step: AssessmentPerformanceActivityStepDto, observation: ChcBatchObservationDto): boolean => {
@@ -201,7 +201,7 @@ const batchObservationMatches = (step: AssessmentPerformanceActivityStepDto, obs
     const timing = resolveStepTiming(step, step.stepId)
     if (!timing.valid) return false
     const required = timing.durationMs !== null
-    return keys(observation, required ? [...optionalUnit, 'observedDurationMs'] : optionalUnit) && (required ? duration(observation.observedDurationMs) && (step.event === 'study' && step.timing.earlyContinueAllowed === true ? observation.observedDurationMs > 0 : observation.observedDurationMs >= (timing.durationMs ?? 0)) : observation.observedDurationMs === undefined)
+    return keys(observation, required ? [...optionalUnit, 'observedDurationMs'] : optionalUnit) && (required ? duration(observation.observedDurationMs) && observation.observedDurationMs >= (timing.durationMs ?? 0) : observation.observedDurationMs === undefined)
   }
   return keys(observation, optionalUnit)
 }

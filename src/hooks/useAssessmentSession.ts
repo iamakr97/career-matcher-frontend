@@ -3,14 +3,15 @@ import { useNavigate } from 'react-router'
 import { assessmentError, type AssessmentError } from '@/lib/assessment-errors'
 import { validChcIntent, validSubmitPayload } from '@/lib/chc-contract'
 import { equalPisaValue, validPisaIntent } from '@/lib/pisa-contract'
-import { essentialChoiceOption, essentialChoiceStimulus, choiceMedia } from '@/lib/assessment-media'
+import { assessmentMediaIdentity, choiceMediaFailureResources } from '@/lib/assessment-media'
 import { useCreateAssessmentMutation, useGenerateReportMutation, useLazyGetAssessmentQuery, useLazyGetAssessmentReportQuery, useSubmitResponseMutation } from '@/services/assessmentApi'
 import type { AssessmentOperationIntent, AssessmentParticipant, AssessmentReportResponseDto, AssessmentStateDto, SubmitResponseDto } from '@/types/assessment'
 
 type Operation = 'idle' | 'loading' | 'registering' | 'submitting' | 'checking' | 'report' | 'generating'
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 export type OperationOutcome = 'accepted' | 'reconciled' | 'rejected' | 'uncertain' | 'not_sent'
-export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number; technicalMediaFailure?: true }
+export interface AssessmentMediaFailureInfo { attemptId: string; step: string; stateRevision: number; mediaId: string; resourceUrl: string; resourceIdentity: string; preparationAttempt: number; terminal: true }
+export interface AssessmentOperationBinding { assessmentId: string; attemptId: string; step: string; stateRevision: number; mediaFailure?: AssessmentMediaFailureInfo }
 export interface AssessmentLocalRecoveryMarker { assessmentId: string; attemptId: string; boundaryStep: string; stateRevision: number }
 const processing = (state: AssessmentStateDto) => ['awaiting_evaluation', 'generating_report'].includes(state.phase)
 export const awaitingConfirmation = (state: AssessmentStateDto) => state.status === 'active' && state.phase === 'finalizing_scientific_results' && state.activeModel === null && state.currentQuestion === null && state.models.length > 0 && state.models.every((model) => model.administrationFinalized) && !state.reportGenerated && state.reportId === null && state.reportStatus === null && state.reportStage === null
@@ -49,6 +50,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const reportRequested = useRef(false)
   const reportUncertain = useRef(false)
   const markerKey = assessmentId ? `career-matcher:assessment:${assessmentId}:started` : null
+  const interruptionKey = assessmentId ? `career-matcher:assessment:${assessmentId}:interrupt` : null
   const [create] = useCreateAssessmentMutation()
   const [read] = useLazyGetAssessmentQuery()
   const [submit] = useSubmitResponseMutation()
@@ -60,7 +62,12 @@ export const useAssessmentSession = (assessmentId?: string) => {
     if (pending.current !== payload) return
     pending.current = null
     setHasPending(false)
+    if (payload.operation === 'interrupt' && interruptionKey) { try { window.sessionStorage.removeItem(interruptionKey) } catch { /* Storage may be unavailable. */ } }
     if (!keepError) setError(null)
+  }
+  const persistInterruption = (payload: SubmitResponseDto) => {
+    if (payload.operation !== 'interrupt' || !interruptionKey) return
+    try { window.sessionStorage.setItem(interruptionKey, JSON.stringify({ assessmentId, ...payload })) } catch { /* Storage may be unavailable. */ }
   }
 
   const commit = useCallback((next: AssessmentStateDto, token: number): boolean => {
@@ -183,6 +190,16 @@ export const useAssessmentSession = (assessmentId?: string) => {
     flight.current = null
     reportRequested.current = false
     reportUncertain.current = false
+    if (interruptionKey) {
+      try {
+        const raw = window.sessionStorage.getItem(interruptionKey)
+        const parsed: unknown = raw ? JSON.parse(raw) : null
+        if (record(parsed) && parsed.assessmentId === assessmentId) {
+          const candidate = Object.fromEntries(Object.entries(parsed).filter(([key]) => key !== 'assessmentId'))
+          if (validSubmitPayload(candidate) && candidate.operation === 'interrupt') pending.current = candidate
+        }
+      } catch { pending.current = null }
+    }
     queueMicrotask(() => {
       if (!owned(assessmentId, token)) return
       setState(null)
@@ -190,7 +207,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
       setError(null)
       setOperation('idle')
       setPollCount(0)
-      setHasPending(false)
+      setHasPending(!!pending.current)
       setHasContinuation(false)
     setLocalRecovery(null)
     activityStartedRef.current = false
@@ -306,33 +323,39 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const submitOperation = async (intent: AssessmentOperationIntent, issued: AssessmentOperationBinding): Promise<OperationOutcome> => {
     const saved = current.current
     const question = saved?.currentQuestion
-    const authorizedRecovery = !!question?.recoveryRequired && intent.operation === 'interrupt' && !!question.recoveryReason && intent.reason === question.recoveryReason && intent.observation === undefined && question.allowedOperations.length === 1 && question.allowedOperations[0] === 'interrupt'
+    const authorizedRecovery = !!question?.recoveryRequired && intent.operation === 'interrupt' && !!question.recoveryReason && intent.reason === question.recoveryReason && intent.observation === undefined && question.allowedOperations.includes('interrupt') && !('response' in intent)
     const choiceInteraction = question?.interaction.kind === 'choice' ? question.interaction : null
-    const choiceGroup = choiceInteraction ? question?.presentation.options.find((group) => group.groupId === choiceInteraction.optionGroupId) : undefined
-    const essentialOptionFailed = !!question && !!choiceGroup && choiceMedia(question.presentation, choiceGroup).options.some(({ choice, media }) => media.some((item) => essentialChoiceOption(choice, item)))
-    const essentialStimulusFailed = !!question && question.interaction.kind === 'choice' && question.presentation.media.some((item) => essentialChoiceStimulus(question, item))
-    const choiceMediaFailure = !!question && !question.recoveryRequired && choiceInteraction !== null && issued.technicalMediaFailure === true && intent.operation === 'interrupt' && intent.reason === 'MEDIA_LOAD_FAILED' && intent.observation === undefined && (essentialOptionFailed || essentialStimulusFailed)
-    if (!owned(assessmentId, generation.current) || issued.assessmentId !== assessmentId || !saved || !question || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== saved.stateRevision || flight.current || pending.current || saved.phase !== 'administering' || saved.status !== 'active' || (question.recoveryRequired ? !authorizedRecovery : !question.allowedOperations.includes(intent.operation) && !choiceMediaFailure)) {
+    const mediaFailure = issued.mediaFailure
+    const essential = question ? choiceMediaFailureResources(question) : []
+    const choiceMediaFailure = !!question && !question.recoveryRequired && choiceInteraction !== null && intent.operation === 'interrupt' && intent.reason === 'MEDIA_LOAD_FAILED' && intent.observation === undefined && !('response' in intent) && question.allowedOperations.includes('submit') && !!mediaFailure && mediaFailure.attemptId === question.attemptId && mediaFailure.step === question.currentStep && mediaFailure.stateRevision === saved?.stateRevision && Number.isSafeInteger(mediaFailure.preparationAttempt) && mediaFailure.preparationAttempt >= 0 && mediaFailure.terminal === true && essential.some((item) => item.mediaId === mediaFailure.mediaId && (item.url === mediaFailure.resourceUrl || item.fallback?.url === mediaFailure.resourceUrl) && assessmentMediaIdentity(item) === mediaFailure.resourceIdentity)
+    if (!owned(assessmentId, generation.current) || issued.assessmentId !== assessmentId || !saved || !question || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== saved.stateRevision || flight.current || pending.current || saved.phase !== 'administering' || saved.status !== 'active') {
       trace('stale callback', null, saved ?? undefined, 'not_sent')
       return 'not_sent'
     }
-    if (question.recoveryRequired && !authorizedRecovery) return 'not_sent'
-    if (intent.operation === 'interrupt' && !authorizedRecovery && !choiceMediaFailure) return 'not_sent'
-    if (question.interaction.kind === 'unavailable' && !authorizedRecovery) return 'not_sent'
-    if (question.interaction.kind === 'choice') {
+    if (question.recoveryRequired) {
+      if (!authorizedRecovery) return 'not_sent'
+    } else if (choiceMediaFailure) {
+      if (question.interaction.kind !== 'choice') return 'not_sent'
+    } else {
+      if (!question.allowedOperations.includes(intent.operation)) return 'not_sent'
+      if (question.interaction.kind === 'unavailable') return 'not_sent'
+      if (question.interaction.kind === 'choice') {
       if (intent.operation !== 'submit' || intent.response.kind !== 'choice' || question.interaction.selectionMode !== 'single') return 'not_sent'
       const groupId = question.interaction.optionGroupId
       const selectedId = intent.response.selectedOptionId
       const group = question.presentation.options.find((item) => item.groupId === groupId)
       if (!group?.choices.some((choice) => choice.optionId === selectedId)) return 'not_sent'
+      }
+      if (question.interaction.kind === 'performance' && !validChcIntent(question, intent)) { setError({ message: 'This response does not match the issued performance step.', ambiguous: false, fields: {} }); return 'rejected' }
+      if (question.interaction.kind === 'constructed_activity' && !validPisaIntent(question, intent)) { setError({ message: 'Complete the issued activity fields before continuing.', ambiguous: false, fields: {} }); return 'rejected' }
+      if (intent.operation === 'interrupt' && question.interaction.kind === 'choice') return 'not_sent'
     }
-    if (question.interaction.kind === 'performance' && !validChcIntent(question, intent)) { setError({ message: 'This response does not match the issued performance step.', ambiguous: false, fields: {} }); return 'rejected' }
-    if (question.interaction.kind === 'constructed_activity' && !validPisaIntent(question, intent)) { setError({ message: 'Complete the issued activity fields before continuing.', ambiguous: false, fields: {} }); return 'rejected' }
     const common = { attemptId: issued.attemptId, requestId: crypto.randomUUID(), expectedStateRevision: issued.stateRevision, step: issued.step }
     const clonedIntent = structuredClone(intent)
     const payload: SubmitResponseDto = { ...clonedIntent, ...common }
     if (!validSubmitPayload(payload)) { setError({ message: 'The response format is invalid.', ambiguous: false, fields: {} }); return 'rejected' }
     pending.current = payload
+    persistInterruption(payload)
     setHasPending(true)
     return send(payload)
   }

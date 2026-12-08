@@ -26,7 +26,7 @@ const validHighlight = (s: AssessmentPerformanceStimulusDto | undefined) => !!s 
 const resourceKey = (item: AssessmentMediaDto) => `${item.mediaId}:${item.url}`
 const sameText = (a?: string, b?: string) => !!a && !!b && a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase()
 const missingGraphicalTokenBinding = (step: AssessmentPerformanceStepDto, _media: AssessmentMediaDto[]) => {
-  if (['hide', 'retention', 'playback', 'interference'].includes(step.event) || step.exposureGap || step.questionType === 'ordered_position_sequence' && step.responseKind === 'ordered' || step.responseKind === 'cell' || step.responseKind === 'cell_set') return false
+  if (['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap) return false
   return chcVisibleTokens(step).some((token) => resolveChcToken(token, step).kind === 'unavailable')
 }
 const useChcVisualReadiness = (step: AssessmentPerformanceStepDto, question: AssessmentQuestionDto, group: AssessmentOptionGroupDto | undefined, showOptions: boolean) => {

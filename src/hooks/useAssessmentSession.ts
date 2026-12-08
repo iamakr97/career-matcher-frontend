@@ -177,7 +177,9 @@ export const useAssessmentSession = (assessmentId?: string) => {
     reportRequested.current = true
     try {
       const next = await readReport({ assessmentId: requestedId }, false).unwrap()
-      if (owned(requestedId, token) && next.assessmentId === requestedId && (current.current?.reportId === null || next.reportId === current.current?.reportId)) { setReport(next); setError(null) }
+      const authoritative = current.current
+      if (owned(requestedId, token) && next.assessmentId === requestedId && authoritative?.assessmentId === requestedId && authoritative.phase === 'report_ready' && authoritative.reportId !== null && next.reportId === authoritative.reportId && (next.status !== 'ready' || next.stage === 'complete' && !!next.generatedAt && !!next.html && !!next.content)) { setReport(next); setError(null) }
+      else if (owned(requestedId, token)) setError({ message: 'The report response did not match the current assessment report. Check its current state and try loading again.', ambiguous: false, fields: {} })
     } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
     finally { end(owner, requestedId, token) }
   }, [assessmentId, readReport])

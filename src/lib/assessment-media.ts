@@ -108,6 +108,53 @@ export const choicePresentationKind = (question: AssessmentQuestionDto, group: A
   return 'list'
 }
 
+export interface ResolvedChoicePresentation {
+  group?: AssessmentOptionGroupDto
+  options: ReturnType<typeof choiceMedia>['options']
+  kind: 'scale' | 'cards' | 'comparison' | 'compact' | 'list'
+  requiredStimulus: AssessmentMediaDto[]
+  requiredOptions: AssessmentMediaDto[]
+  valid: boolean
+  reason?: string
+}
+
+export const resolveChoicePresentation = (question: AssessmentQuestionDto): ResolvedChoicePresentation => {
+  const empty = { options: [], kind: 'list' as const, requiredStimulus: [], requiredOptions: [], valid: false }
+  if (question.interaction.kind !== 'choice') return { ...empty, reason: 'Issued interaction is not a choice.' }
+  const { optionGroupId, selectionMode } = question.interaction
+  const groups = question.presentation.options.filter((item) => item.groupId === optionGroupId)
+  if (groups.length !== 1) return { ...empty, reason: 'Issued choice group is missing or ambiguous.' }
+  const group = groups[0]
+  if (selectionMode !== 'single') return { ...empty, group, reason: 'Issued choice group is not single-select.' }
+  const resolved = choiceMedia(question.presentation, group)
+  const kind = choicePresentationKind(question, group)
+  const comparison = kind === 'comparison' || question.interaction.responseFamily === 'picture_comparison'
+  const pictures = resolved.stimulus.filter((item) => item.mediaId.toLowerCase() === 'picture_a' || item.mediaId.toLowerCase() === 'picture_b')
+  const requiredStimulus = resolved.stimulus.filter((item) => essentialChoiceStimulus(question, item))
+  const requiredOptions = resolved.options.flatMap(({ choice, media }) => media.filter((item) => essentialChoiceOption(choice, item)))
+  const identities = new Set<string>()
+  const validIdentities = group.choices.length > 0 && group.choices.every((choice) => {
+    if (!choice.optionId.trim() || identities.has(choice.optionId)) return false
+    identities.add(choice.optionId)
+    return true
+  })
+  const visibleResponse = resolved.options.every(({ choice, media }) => {
+    const authoredText = !!(choice.text?.trim() || choice.pair?.some((item) => item.trim()) || choice.values?.some((item) => item.trim()))
+    const numerical = !!choice.value?.trim() && Number.isFinite(Number(choice.value))
+    const visualContent = media.some((item) => (item.mediaType === 'image' || item.mediaType === 'svg') && essentialChoiceOption(choice, item))
+    return authoredText || numerical || visualContent
+  })
+  const invalidArtwork = requiredOptions.some((item) => item.mediaType !== 'image' && item.mediaType !== 'svg') || resolved.orphaned.some((item) => item.role === 'option_image' || item.role === 'option' && (item.mediaType === 'image' || item.mediaType === 'svg'))
+  const cardsHaveContent = kind !== 'cards' || resolved.options.every(({ choice, media }) => {
+    const authored = !!(choice.text?.trim() || choice.pair?.some((item) => item.trim()) || choice.values?.some((item) => item.trim()))
+    const numerical = !!choice.value?.trim() && Number.isFinite(Number(choice.value))
+    return authored || numerical || media.some((item) => (item.mediaType === 'image' || item.mediaType === 'svg') && essentialChoiceOption(choice, item))
+  })
+  const comparisonValid = !comparison || pictures.filter((item) => item.mediaId.toLowerCase() === 'picture_a').length === 1 && pictures.filter((item) => item.mediaId.toLowerCase() === 'picture_b').length === 1 && pictures.length === 2
+  const valid = validIdentities && visibleResponse && cardsHaveContent && !invalidArtwork && comparisonValid && requiredStimulus.every((item) => item.mediaType === 'image' || item.mediaType === 'svg')
+  return { group, options: resolved.options, kind, requiredStimulus, requiredOptions, valid, ...(!valid ? { reason: 'Issued choice presentation is incomplete or unsupported.' } : {}) }
+}
+
 const preloadSource = (url: string, mediaType: AssessmentMediaDto['mediaType'], cancelers: Set<() => void>): Promise<{ source: string; resource: string } | null> => new Promise((resolve) => {
   if (!safeMediaUrl(url)) { resolve(null); return }
   let finished = false

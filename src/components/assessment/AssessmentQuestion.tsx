@@ -6,7 +6,7 @@ import { ChcQuestion } from '@/components/assessment/chc/ChcQuestion'
 import { PisaQuestion } from '@/components/assessment/pisa/PisaQuestion'
 import { Button } from '@/components/ui/button'
 import { Info } from 'lucide-react'
-import { acquirePreparedMedia, assessmentMediaIdentity, choiceMedia, essentialChoiceMedia, essentialChoiceStimulus, invalidatePreparedMedia, preloadMedia, preparedMediaSource, releasePreparedMedia } from '@/lib/assessment-media'
+import { acquirePreparedMedia, assessmentMediaIdentity, choiceMedia, essentialChoiceMedia, essentialChoiceStimulus, resolveChoicePresentation, invalidatePreparedMedia, preloadMedia, preparedMediaSource, releasePreparedMedia } from '@/lib/assessment-media'
 import type { AssessmentMediaFailureInfo, AssessmentOperationBinding, OperationOutcome } from '@/hooks/useAssessmentSession'
 import type { AssessmentOperationIntent, AssessmentQuestionDto } from '@/types/assessment'
 
@@ -32,7 +32,8 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
     void onOperation({ operation: 'interrupt', reason: recoveryReason }, { assessmentId, attemptId: question.attemptId, step: question.currentStep, stateRevision }).then(setRecoveryOutcome, () => setRecoveryOutcome('uncertain'))
   }, [assessmentId, busy, locked, onOperation, presentationMode, question.attemptId, question.currentStep, recoveryReason, recoveryKey, serverRecovery, stateRevision])
   const interaction = question.interaction
-  const group = interaction.kind === 'choice' ? question.presentation.options.find((item) => item.groupId === interaction.optionGroupId) : undefined
+  const resolvedChoicePresentation = resolveChoicePresentation(question)
+  const group = resolvedChoicePresentation.group
   const stimulus = useMemo(() => group ? choiceMedia(question.presentation, group).stimulus : [], [question, group])
   const comparison = interaction.kind === 'choice' && interaction.responseFamily === 'picture_comparison'
   const pictures = useMemo(() => comparison ? ['picture_a', 'picture_b'].map((id) => stimulus.filter((item) => item.mediaId.toLowerCase() === id && (item.mediaType === 'image' || item.mediaType === 'svg'))) : [], [comparison, stimulus])
@@ -53,13 +54,18 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   useLayoutEffect(() => { preparationAttemptRef.current = prepareAttempt }, [prepareAttempt])
   const [pictureRatios, setPictureRatios] = useState<Record<string, number>>({})
   useEffect(() => {
+    if (interaction.kind !== 'choice') return
+    const assets = [...new Map(questionMedia.map((item) => [`${item.mediaType}:${item.url}`, item])).values()]
+    acquirePreparedMedia(assets)
+    return () => releasePreparedMedia(assets)
+  }, [assessmentId, interaction.kind, questionMedia])
+  useEffect(() => {
     if (interaction.kind !== 'choice' || presentationMode === 'retained') return
     let active = true
     const cancelers = new Set<() => void>()
     const assets = [...new Map(questionMedia.map((item) => [`${item.mediaType}:${item.url}`, item])).values()]
-    acquirePreparedMedia(assets)
     if (assets.some((item) => !preparedMediaSource(item))) void Promise.all(assets.map((item) => preloadMedia(item, cancelers, () => active))).then((ready) => { if (active) setPrepared({ key: mediaBinding, attempt: prepareAttempt, state: ready.every(Boolean) ? 'ready' : 'failed', failed: assets[ready.findIndex((value) => !value)] }) })
-    return () => { active = false; for (const cancel of cancelers) cancel(); releasePreparedMedia(assets) }
+    return () => { active = false; for (const cancel of cancelers) cancel() }
   }, [interaction.kind, mediaBinding, prepareAttempt, presentationMode, questionMedia])
   const immediatelyReady = questionMedia.every((item) => !!preparedMediaSource(item))
   const preparationState = immediatelyReady ? 'ready' : prepared?.key === mediaBinding && prepared.attempt === prepareAttempt ? prepared.state : 'loading'
@@ -81,11 +87,7 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
       heading.current?.focus({ preventScroll: true })
     }
   }, [question.attemptId, interaction.kind, preparationState, presentationVisible, presentationMode])
-  const validChoiceDomain = interaction.kind === 'choice' && !!group && interaction.selectionMode === 'single' && !!group.choices.length && group.choices.every((choice) => {
-    const issuedArtwork = !!choice.media || question.presentation.media.some((item) => item.optionId === choice.optionId)
-    const numericalValue = !!choice.value?.trim() && Number.isFinite(Number(choice.value))
-    return !!(choice.text?.trim() || choice.pair?.length || choice.values?.length || choice.value?.trim() && (!issuedArtwork || numericalValue) || questionMedia.some((item) => item.optionId === choice.optionId))
-  })
+  const validChoiceDomain = resolvedChoicePresentation.valid
   const availability = (availabilityInfo: AssessmentMediaAvailability) => {
     const { media: item, resourceIdentity: identity, issuedResourceUrl, readiness: next } = availabilityInfo
     if (interaction.kind !== 'choice' || presentationMode === 'retained' || preparationAttemptRef.current !== prepareAttempt || !questionMedia.some((required) => assessmentMediaIdentity(required) === identity)) return
@@ -109,8 +111,8 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   const requiredFailedMedia = questionMedia.find((item) => currentReadiness[assessmentMediaIdentity(item)] === 'failed')
   useEffect(() => { if (validChoiceDomain && presentationMode !== 'retained' && !missingStimulus && preparationState === 'ready' && allRequiredReady && !requiredFailedMedia && !question.recoveryRequired) onPrepared?.({ assessmentId, attemptId: question.attemptId, step: question.currentStep, stateRevision }) }, [allRequiredReady, assessmentId, missingStimulus, onPrepared, preparationState, presentationMode, question.attemptId, question.currentStep, question.recoveryRequired, requiredFailedMedia, stateRevision, validChoiceDomain])
   useEffect(() => {
-    if (presentationMode !== 'retained' && interaction.kind === 'choice' && (missingStimulus || !!requiredFailedMedia || mediaFailureState?.binding === mediaBinding)) onPreparationBlocked?.({ assessmentId, attemptId: question.attemptId, step: question.currentStep, stateRevision })
-  }, [assessmentId, interaction.kind, mediaBinding, mediaFailureState, missingStimulus, onPreparationBlocked, presentationMode, question.attemptId, question.currentStep, requiredFailedMedia, stateRevision])
+    if (presentationMode !== 'retained' && interaction.kind === 'choice' && (!validChoiceDomain || missingStimulus || !!requiredFailedMedia || mediaFailureState?.binding === mediaBinding)) onPreparationBlocked?.({ assessmentId, attemptId: question.attemptId, step: question.currentStep, stateRevision })
+  }, [assessmentId, interaction.kind, mediaBinding, mediaFailureState, missingStimulus, onPreparationBlocked, presentationMode, question.attemptId, question.currentStep, requiredFailedMedia, stateRevision, validChoiceDomain])
   useEffect(() => {
     if (!mediaFailureState || mediaFailureState.binding !== mediaBinding || mediaFailureState.outcome !== 'pending' || busy || locked || question.recoveryRequired || !question.allowedOperations.includes('submit')) return
     setMediaFailureState((old) => old?.binding === mediaBinding ? { ...old, outcome: 'sending' } : old)
@@ -126,7 +128,8 @@ export const AssessmentQuestion = ({ assessmentId, stateRevision, question, busy
   }
   if (interaction.kind === 'unavailable') return <AssessmentStatus title="This activity is unavailable" description="The issued activity cannot be displayed." onCheck={onCheck} busy={busy} />
   if (interaction.kind === 'performance') return <section className="performance min-w-0"><ChcQuestion assessmentId={assessmentId} stateRevision={stateRevision} question={question} step={interaction.protocol} busy={busy} locked={locked} localRecoveryRequired={localRecoveryRequired} onMarkActivityStarted={onMarkActivityStarted} onSubmit={onOperation} onCheck={onCheck} /></section>
-  if (interaction.kind === 'choice' && preparationState !== 'ready') return <section className="min-w-0" aria-busy={preparationState === 'loading'}><div className="question-head"><h2 ref={heading} tabIndex={-1} className="prompt-flow whitespace-pre-wrap outline-none">{question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'}</h2></div>{preparationState === 'failed' ? <div role="alert"><p>Required question media could not be prepared after a retry.</p><Button type="button" variant="outline" className="mt-3" disabled={busy} onClick={() => void onCheck()}>Check current state</Button>{mediaFailureState?.binding === mediaBinding && mediaFailureState.outcome === 'uncertain' && <Button type="button" variant="outline" className="mt-3 ml-2" disabled={busy} onClick={() => void onRetrySaved()}>Retry saved interruption</Button>}{mediaFailureState?.binding === mediaBinding && ['rejected', 'not_sent'].includes(mediaFailureState.outcome) && <Button type="button" variant="outline" className="mt-3 ml-2" disabled={busy || locked} onClick={retryMediaInterruption}>Retry continuation</Button>}</div> : <p role="status" className="text-sm text-slate-600">Preparing question material…</p>}</section>
+  if (interaction.kind === 'choice' && !validChoiceDomain) return <AssessmentStatus title="This response format is unavailable" description="The issued choices could not be displayed. Check the current assessment state to continue." onCheck={onCheck} busy={busy} />
+  if (interaction.kind === 'choice' && preparationState !== 'ready') return <section className="min-w-0" aria-busy={preparationState === 'loading'}><div className="question-head"><h2 ref={heading} tabIndex={-1} className="prompt-flow whitespace-pre-wrap outline-none">{question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'}</h2></div>{preparationState === 'failed' ? <div role="alert"><p>Required question media could not be prepared after a retry.</p><Button type="button" variant="outline" className="mt-3" disabled={busy} onClick={() => void onCheck()}>Check current state</Button>{mediaFailureState?.binding === mediaBinding && mediaFailureState.outcome === 'uncertain' && <Button type="button" variant="outline" className="mt-3 ml-2" disabled={busy} onClick={() => void onRetrySaved()}>Retry saved interruption</Button>}{mediaFailureState?.binding === mediaBinding && ['rejected', 'not_sent'].includes(mediaFailureState.outcome) && <Button type="button" variant="outline" className="mt-3 ml-2" disabled={busy || locked} onClick={retryMediaInterruption}>Retry continuation</Button>}</div> : <p role="status" className="text-sm text-slate-600">Preparing question materialÃ¢â‚¬Â¦</p>}</section>
   const primary = question.questionText?.trim() || question.presentation.title?.trim() || 'Assessment question'
   const distinctHelper = question.helperText && ![primary, question.description, question.presentation.title, question.instructions].some((item) => same(question.helperText, item))
   const pisaConstraints = interaction.kind === 'constructed_activity' ? interaction.editor.constraints?.filter((item) => ![primary, question.description, question.presentation.title, question.instructions, question.helperText].some((shown) => same(item, shown))) ?? [] : []

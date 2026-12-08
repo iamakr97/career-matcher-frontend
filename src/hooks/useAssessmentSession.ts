@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { assessmentError, type AssessmentError } from '@/lib/assessment-errors'
+import { safeMediaUrl } from '@/lib/assessment-contract'
 import { validChcIntent, validSubmitPayload } from '@/lib/chc-contract'
 import { equalPisaValue, validPisaIntent } from '@/lib/pisa-contract'
 import { assessmentMediaIdentity, choiceMediaFailureResources } from '@/lib/assessment-media'
@@ -327,7 +328,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     const choiceInteraction = question?.interaction.kind === 'choice' ? question.interaction : null
     const mediaFailure = issued.mediaFailure
     const essential = question ? choiceMediaFailureResources(question) : []
-    const choiceMediaFailure = !!question && !question.recoveryRequired && choiceInteraction !== null && intent.operation === 'interrupt' && intent.reason === 'MEDIA_LOAD_FAILED' && intent.observation === undefined && !('response' in intent) && question.allowedOperations.includes('submit') && !!mediaFailure && mediaFailure.attemptId === question.attemptId && mediaFailure.step === question.currentStep && mediaFailure.stateRevision === saved?.stateRevision && Number.isSafeInteger(mediaFailure.preparationAttempt) && mediaFailure.preparationAttempt >= 0 && mediaFailure.terminal === true && essential.some((item) => item.mediaId === mediaFailure.mediaId && (item.url === mediaFailure.resourceUrl || item.fallback?.url === mediaFailure.resourceUrl) && assessmentMediaIdentity(item) === mediaFailure.resourceIdentity)
+    const choiceMediaFailure = !!question && !question.recoveryRequired && choiceInteraction !== null && intent.operation === 'interrupt' && intent.reason === 'MEDIA_LOAD_FAILED' && intent.observation === undefined && !('response' in intent) && question.allowedOperations.includes('submit') && !!mediaFailure && mediaFailure.attemptId === question.attemptId && mediaFailure.step === question.currentStep && mediaFailure.stateRevision === saved?.stateRevision && Number.isSafeInteger(mediaFailure.preparationAttempt) && mediaFailure.preparationAttempt >= 0 && mediaFailure.terminal === true && safeMediaUrl(mediaFailure.resourceUrl) && essential.some((item) => item.mediaId === mediaFailure.mediaId && item.url === mediaFailure.resourceUrl && assessmentMediaIdentity(item) === mediaFailure.resourceIdentity)
     if (!owned(assessmentId, generation.current) || issued.assessmentId !== assessmentId || !saved || !question || issued.attemptId !== question.attemptId || issued.step !== question.currentStep || issued.stateRevision !== saved.stateRevision || flight.current || pending.current || saved.phase !== 'administering' || saved.status !== 'active') {
       trace('stale callback', null, saved ?? undefined, 'not_sent')
       return 'not_sent'

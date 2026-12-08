@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Headphones } from 'lucide-react'
 import { safeMediaUrl } from '@/lib/assessment-contract'
-import { preparedMediaSource } from '@/lib/assessment-media'
+import { invalidatePreparedMedia, preparedMediaSource } from '@/lib/assessment-media'
 import type { AssessmentMediaDto } from '@/types/assessment'
 import type { OperationOutcome } from '@/hooks/useAssessmentSession'
 
-interface Props { currentStep: string; media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; guidance?: string; retryAllowed?: boolean; showTextAvailable?: boolean; onShowText?: () => Promise<OperationOutcome>; onCheck?: () => void; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: (started: boolean) => void }
+export type ChcAudioFailure = { kind: 'recoverable_pre_exposure' | 'exhausted_pre_exposure' | 'post_exposure'; reason: string }
+interface Props { currentStep: string; media: AssessmentMediaDto; limit: number; allowReplay: boolean; busy: boolean; guidance?: string; retryAllowed?: boolean; showTextAvailable?: boolean; onShowText?: () => Promise<OperationOutcome>; onCheck?: () => void; onPlayingChange: (playing: boolean) => void; onComplete: (count: number, durationMs: number) => void; onFailure: (failure: ChcAudioFailure) => void }
 const LOAD_TIMEOUT_MS = 15000
 
 export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidance, retryAllowed = true, showTextAvailable = false, onShowText, onCheck, onPlayingChange, onComplete, onFailure }: Props) => {
@@ -22,6 +23,7 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
   const generation = useRef(0)
   const retryBinding = useRef('')
   const retryCount = useRef(0)
+  const fallbackAttempted = useRef(false)
   const startTimer = useRef<number | null>(null)
   const [sourceAttempt, setSourceAttempt] = useState(0)
   const [useFallback, setUseFallback] = useState(false)
@@ -35,7 +37,7 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
   const [error, setError] = useState('')
   const [elapsed, setElapsed] = useState(0)
   const [duration, setDuration] = useState<number | null>(null)
-  const source = preparedMediaSource(media) ?? (useFallback && media.fallback ? media.fallback.url : media.url)
+  const source = useFallback && media.fallback ? media.fallback.url : preparedMediaSource(media) ?? media.url
   const playbackBinding = `${currentStep}:${media.mediaId}:${media.url}:${media.fallback?.url ?? ''}`
   useEffect(() => {
     if (retryBinding.current === playbackBinding) return
@@ -48,8 +50,26 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
     const element = audio.current
     console.debug('[CHC audio]', { currentStep, mediaId: media.mediaId, url: safeMediaUrl(source) ? source : undefined, readyState: element?.readyState, networkState: element?.networkState, errorCode: element?.error?.code, errorMessage: element?.error?.message, currentSrcPresent: !!element?.currentSrc, playRejection: rejection instanceof Error ? { name: rejection.name, message: rejection.message } : undefined, lastEvent: event })
   }
+  const selectAuthorizedFallback = (reason: string) => {
+    if (startedAt.current !== null || !media.fallback || media.fallback.mediaType !== 'audio' || !safeMediaUrl(media.fallback.url) || fallbackAttempted.current) return false
+    fallbackAttempted.current = true
+    if (preparedMediaSource(media)) invalidatePreparedMedia(media)
+    generation.current += 1
+    if (startTimer.current !== null) window.clearTimeout(startTimer.current)
+    startTimer.current = null
+    failed.current = false
+    starting.current = false
+    setStartingUi(false)
+    setReady(false)
+    setError('')
+    setUseFallback(true)
+    setSourceAttempt((value) => value + 1)
+    diagnose(`switching to authorized fallback after ${reason}`)
+    return true
+  }
   const fail = (reason: string) => {
     if (!mounted.current || failed.current || completed.current || textSelected.current) return
+    if (selectAuthorizedFallback(reason)) return
     diagnose(reason)
     failed.current = true
     audio.current?.pause()
@@ -59,11 +79,16 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
     setPlaying(false)
     setError(startedAt.current === null ? 'Audio could not load.' : 'Playback was interrupted.')
     callbacks.current.onPlayingChange(false)
-    callbacks.current.onFailure(startedAt.current !== null)
+    callbacks.current.onFailure(startedAt.current !== null
+      ? { kind: 'post_exposure', reason }
+      : retryAllowed && retryCount.current < 1
+        ? { kind: 'recoverable_pre_exposure', reason }
+        : { kind: 'exhausted_pre_exposure', reason })
   }
   const failRef = useRef(fail)
   useEffect(() => { failRef.current = fail })
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { if (!valid) failRef.current('invalid audio source') }, [valid, sourceAttempt, source])
   useEffect(() => {
     const element = audio.current
     if (!element || !valid) return
@@ -99,8 +124,10 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
     }
   }
   const retry = () => {
-    if (hasStarted || busy || !failed.current || retryCount.current >= 1) return
+    if (startedAt.current !== null || starting.current || busy || !failed.current || retryCount.current >= 1) return
+    if (preparedMediaSource(media)) invalidatePreparedMedia(media)
     retryCount.current += 1
+    fallbackAttempted.current = false
     generation.current += 1
     if (startTimer.current !== null) window.clearTimeout(startTimer.current)
     failed.current = false
@@ -114,7 +141,7 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
     setSourceAttempt((value) => value + 1)
   }
   const selectText = async () => {
-    if (textSelected.current || !onShowText) return
+    if (startedAt.current !== null || starting.current || completed.current || textSelected.current || textUncertain || busy || !onShowText) return
     textSelected.current = true
     generation.current += 1
     if (startTimer.current !== null) window.clearTimeout(startTimer.current)
@@ -131,11 +158,6 @@ export const ChcAudio = ({ currentStep, media, limit, allowReplay, busy, guidanc
   }
   const mediaError = () => {
     if (textSelected.current) return
-    if (startedAt.current === null && !useFallback && media.fallback?.mediaType === 'audio' && safeMediaUrl(media.fallback.url)) {
-      setReady(false)
-      setUseFallback(true)
-      return
-    }
     fail('media error')
   }
   const finish = () => {

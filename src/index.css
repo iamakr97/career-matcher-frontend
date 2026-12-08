@@ -321,7 +321,7 @@
 .learner-app .comparison figcaption{padding:7px;font-size:14px;font-weight:550}
 .learner-app .choice-grid.illustrated{grid-template-columns:repeat(2,minmax(0,1fr));max-width:min(770px,100%);gap:12px}
 .learner-app .choice-grid.illustrated .option{padding:0;gap:0;overflow:hidden;justify-content:flex-start}
-.learner-app .choice-grid.illustrated .option img{width:100%;height:auto;max-height:none;aspect-ratio:auto;object-fit:contain;border-radius:9px 9px 0 0}
+.learner-app .choice-grid.illustrated .option img{width:100%;height:auto;max-height:min(28vh,220px);aspect-ratio:auto;object-fit:contain;border-radius:9px 9px 0 0}
 .learner-app .choice-grid.illustrated .answer-text{padding:8px 12px;font-size:15px;font-weight:500;line-height:1.35;min-height:45px}
 .learner-app .stimulus{width:100%;max-width:none;min-height:0;margin:0 0 15px;padding:10px 14px;border-radius:11px;display:grid;place-items:center;background:#fff}
 .learner-app .stimulus img,.learner-app .stimulus svg{max-height:min(30vh,255px);width:auto;height:auto;max-width:100%;object-fit:contain}
@@ -461,6 +461,7 @@
  .learner-app .choice-grid.scale.reactions .option{min-height:83px}
  .learner-app .choice-grid.scale .answer-text{font-size:14px}
  .learner-app .choice-grid.illustrated{gap:9px}
+ .learner-app .choice-grid.illustrated .option img{max-height:180px}
  .learner-app .choice-grid.illustrated .answer-text{font-size:13px;padding:8px}
  .learner-app .choice-grid.cognitive .option img{max-height:95px}
  .learner-app .choice-grid.cognitive .option{min-height:105px}
@@ -493,6 +494,7 @@
 
 @media(min-width:1000px) and (max-height:800px){
  .learner-app .choice-grid.illustrated{grid-template-columns:repeat(4,minmax(0,1fr));max-width:100%;gap:12px}
+ .learner-app .choice-grid.illustrated .option img{max-height:min(25vh,185px)}
  .learner-app .choice-grid.illustrated .answer-text{font-size:15px;min-height:66px;padding:9px 10px}
 }
 @media(min-width:760px) and (max-height:700px){
@@ -520,11 +522,12 @@
  .learner-app .rule-target{padding:6px 10px;margin-bottom:9px}
  .learner-app .rule-target img{max-height:46px}
  .learner-app .choice-grid.illustrated .answer-text{min-height:60px}
+ .learner-app .choice-grid.illustrated .option img{max-height:min(23vh,155px)}
 }
 
 .learner-app .choice-grid.scale.reactions .option img.reaction-face{width:39px;height:39px}
 .learner-app .player{overflow-anchor:none}
-.learner-app .player .chc-visual-interval{min-height:clamp(145px,29vh,225px);margin-top:12px}
+.learner-app .player .chc-visual-interval{min-height:clamp(145px,29vh,225px);margin-top:0}
 .learner-app .stimulus img.chc-stimulus-media,.learner-app .player .focus-stage img.chc-stimulus-media{width:auto;min-width:0;max-width:100%;height:auto;object-fit:contain}
 .learner-app .player .focus-stage .shape-token img.chc-stimulus-media{width:100%;height:100%;max-height:100%}
 @media(min-width:760px) and (max-height:800px){

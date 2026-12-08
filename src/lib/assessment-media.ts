@@ -44,15 +44,20 @@ export const releasePreparedMedia = (media: AssessmentMediaDto[]) => {
 
 const optionRole = (item: AssessmentMediaDto) => item.role === 'option_icon' || item.role === 'option_image' || item.role === 'option'
 export const assessmentMediaIdentity = (item: AssessmentMediaDto) => `${item.mediaId}:${item.mediaType}:${item.url}:${item.fallback?.mediaType ?? ''}:${item.fallback?.url ?? ''}`
-export const essentialChoiceStimulus = (question: AssessmentQuestionDto, _media: AssessmentMediaDto) => question.interaction.kind === 'choice'
-export const essentialChoiceOption = (choice: AssessmentOptionGroupDto['choices'][number], _media: AssessmentMediaDto) => !choice.text?.trim() && !choice.value?.trim() && !choice.pair?.length && !choice.values?.length
+export const essentialChoiceStimulus = (question: AssessmentQuestionDto, media: AssessmentMediaDto) => question.interaction.kind === 'choice' && media.role !== 'supporting'
+export const essentialChoiceOption = (choice: AssessmentOptionGroupDto['choices'][number], media: AssessmentMediaDto) => {
+  if (choice.text?.trim() || choice.pair?.some((item) => item.trim()) || choice.values?.some((item) => item.trim())) return false
+  const value = choice.value?.trim()
+  const numerical = value !== undefined && value !== '' && Number.isFinite(Number(value))
+  return !numerical || media.role === 'option_image'
+}
 export const essentialChoiceMedia = (question: AssessmentQuestionDto): AssessmentMediaDto[] => {
   if (question.interaction.kind !== 'choice') return []
   const interaction = question.interaction
   const group = question.presentation.options.find((item) => item.groupId === interaction.optionGroupId)
   if (!group) return []
   const resolved = choiceMedia(question.presentation, group)
-  const stimulus = resolved.stimulus.filter((item) => item.role !== 'supporting' && essentialChoiceStimulus(question, item))
+  const stimulus = resolved.stimulus.filter((item) => essentialChoiceStimulus(question, item))
   const options = resolved.options.flatMap(({ choice, media }) => media.filter((item) => essentialChoiceOption(choice, item)))
   const seen = new Set<string>()
   return [...stimulus, ...options].filter((item) => {
@@ -66,15 +71,8 @@ export const choiceMediaFailureResources = (question: AssessmentQuestionDto): As
   if (question.interaction.kind !== 'choice') return []
   const interaction = question.interaction
   const group = question.presentation.options.find((item) => item.groupId === interaction.optionGroupId)
-  if (!group) return []
-  const resolved = choiceMedia(question.presentation, group)
-  const stimulus = resolved.stimulus.filter((item) => item.role !== 'supporting' && essentialChoiceStimulus(question, item))
-  const options = resolved.options.flatMap(({ choice, media }) => {
-    const hasText = !!(choice.text?.trim() || choice.value?.trim() || choice.pair?.length || choice.values?.length)
-    return hasText ? [] : media.filter((item) => essentialChoiceOption(choice, item))
-  })
-  const keys = new Set([...stimulus, ...options].map(assessmentMediaIdentity))
-  return essentialChoiceMedia(question).filter((item) => keys.has(assessmentMediaIdentity(item)))
+  if (!group || !question.presentation.media.some((item) => item.role !== 'supporting') && !group.choices.some((choice) => !choice.text && !!choice.media)) return []
+  return essentialChoiceMedia(question)
 }
 export const choiceMedia = (presentation: AssessmentPresentationDto, group: AssessmentOptionGroupDto) => {
   const options = group.choices.map((choice) => {
@@ -147,11 +145,13 @@ const preloadSource = (url: string, mediaType: AssessmentMediaDto['mediaType'], 
   }).catch(onError)
 })
 
-export const preloadMedia = async (media: AssessmentMediaDto, cancelers: Set<() => void>): Promise<boolean> => {
+export const preloadMedia = async (media: AssessmentMediaDto, cancelers: Set<() => void>, isActive: () => boolean = () => true): Promise<boolean> => {
   if (preparedMediaSource(media)) return true
   const primary = await preloadSource(media.url, media.mediaType, cancelers)
-  const resolved = primary ?? (media.fallback ? await preloadSource(media.fallback.url, media.fallback.mediaType, cancelers) : null)
-  if (resolved) retainPreparedMedia(media, resolved.source, resolved.resource)
+  if (!isActive()) { if (primary) URL.revokeObjectURL(primary.resource); return false }
+  const resolved = primary ?? (media.fallback && isActive() ? await preloadSource(media.fallback.url, media.fallback.mediaType, cancelers) : null)
+  if (resolved && isActive()) retainPreparedMedia(media, resolved.source, resolved.resource)
+  else if (resolved) URL.revokeObjectURL(resolved.resource)
   return !!resolved
 }
 

@@ -45,8 +45,9 @@ export const ChcResponseControls = ({ step, group, media, busy, localLocked = fa
   const grid = chcPositionGrid(step)
   const choices = group ? choiceMedia({ mode: 'mixed', layout: group.layout ?? 'option_list', media, options: [group] }, group).options : []
   const imageChoices = choices.some(({ media: assets }) => assets.some((item) => item.mediaType === 'image' || item.mediaType === 'svg'))
-  const sharedAssets = chcResponseCompositeArtwork(step, media, !!group && (step.event === 'response' || step.event === 'practice' || presentationOnly))
-  const sharedOptionArtwork = sharedAssets.length > 0 && choices.every(({ media: assets }) => assets.length === 0)
+  const responseControlsRendered = !!group && (step.event === 'response' || step.event === 'practice' || presentationOnly)
+  const sharedAssets = chcResponseCompositeArtwork(step, media, group, responseControlsRendered)
+  const sharedOptionArtwork = sharedAssets.length > 0
   const compactText = !imageChoices && choices.length >= 2 && choices.length <= 5 && choices.every(({ choice }) => { const label = optionLabel(choice).trim(); return label.length > 0 && label.length <= 14 && !label.includes('\n') })
   const optionLayout = choices.length === 2 && (step.taskMode === 'visual_memory' || step.questionType === 'multi_trial_binary' || step.event === 'practice') ? 'choice-grid binary' : imageChoices ? 'choice-grid visual cognitive' : compactText ? 'choice-grid compact' : 'choice-list'
   const columns: CSSProperties & { '--cols': number } = { '--cols': Math.min(choices.length, 5) }

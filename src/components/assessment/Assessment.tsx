@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { AssessmentProgress } from '@/components/assessment/AssessmentProgress'
 import { AssessmentQuestion } from '@/components/assessment/AssessmentQuestion'
@@ -8,7 +8,7 @@ import { AssessmentStatus } from '@/components/assessment/AssessmentStatus'
 import { RegistrationForm } from '@/components/assessment/RegistrationForm'
 import { Button } from '@/components/ui/button'
 import { ArrowLeft, ArrowRight, Brain, Check, Clock, Compass, Flag, Headphones, Heart, Info, Lightbulb, Lock, Play, Sparkles, Target, UserRound } from 'lucide-react'
-import { choicePresentationKind, essentialChoiceMedia, preparedMediaSource } from '@/lib/assessment-media'
+import { choicePresentationKind, essentialChoiceMedia } from '@/lib/assessment-media'
 import { awaitingConfirmation, useAssessmentSession } from '@/hooks/useAssessmentSession'
 import type { AssessmentStateDto } from '@/types/assessment'
 
@@ -34,6 +34,9 @@ export const Assessment = ({ assessmentId }: { assessmentId?: string }) => {
   const [acknowledgedTerminal, setAcknowledgedTerminal] = useState<string | null>(null)
   const previousOrdinary = useRef<{ assessmentId: string; question: NonNullable<typeof state>['currentQuestion'] & {}; revision: number } | null>(null)
   const [preparedPresentationKey, setPreparedPresentationKey] = useState('')
+  const [blockedPresentationKey, setBlockedPresentationKey] = useState('')
+  const authoritativeQuestion = useRef(issued)
+  useLayoutEffect(() => { authoritativeQuestion.current = issued }, [issued?.assessmentId, issued?.attemptId, issued?.step, issued?.stateRevision])
   const terminal = state?.lastTerminalActivity?.terminalReason === 'PRACTICE_NOT_PASSED' && state.lastTerminalActivity.status === 'invalidated' && state.lastTerminalActivity.attemptId !== acknowledgedTerminal ? state.lastTerminalActivity : null
   const routeState: unknown = location.state
   const introductionRequested = !!routeState && typeof routeState === 'object' && 'assessmentIntroduction' in routeState && routeState.assessmentIntroduction === true
@@ -47,14 +50,20 @@ export const Assessment = ({ assessmentId }: { assessmentId?: string }) => {
   const previousQuestion = previousOrdinary.current
   const previousIsChoice = previousQuestion?.question.interaction.kind === 'choice'
   const incomingIsChoice = incomingQuestion?.interaction.kind === 'choice'
-  const incomingNeedsPreparation = incomingQuestion?.interaction.kind === 'choice' && essentialChoiceMedia(incomingQuestion).some((item) => !preparedMediaSource(item))
+  const incomingNeedsPreparation = incomingQuestion?.interaction.kind === 'choice' && !incomingQuestion.recoveryRequired && essentialChoiceMedia(incomingQuestion).length > 0
   const activeModelChanged = !!state && !!previous.current?.activeModel && !!state.activeModel && previous.current.activeModel !== state.activeModel
-  const retainPreviousPresentation = !!assessmentId && !!state && state.status === 'active' && state.phase === 'administering' && !!incomingQuestion && incomingIsChoice && incomingNeedsPreparation && !!previousQuestion && previousQuestion.assessmentId === state.assessmentId && previousQuestion.question.attemptId !== incomingQuestion.attemptId && previousIsChoice && !activeModelChanged && !showIntroduction && !terminal && !error && !exited && !(milestone?.revision === state.stateRevision && !!state.currentQuestion) && preparedPresentationKey !== incomingPresentationKey
-  const onQuestionPrepared = useCallback((question: NonNullable<typeof state>['currentQuestion']) => {
-    if (!question || question.interaction.kind !== 'choice') return
-    const key = `${assessmentId}:${question.attemptId}:${question.currentStep}:${state?.stateRevision ?? 0}`
+  const retainPreviousPresentation = !!assessmentId && !!state && state.status === 'active' && state.phase === 'administering' && !!incomingQuestion && incomingIsChoice && incomingNeedsPreparation && !!previousQuestion && previousQuestion.assessmentId === state.assessmentId && previousQuestion.question.attemptId !== incomingQuestion.attemptId && previousIsChoice && !activeModelChanged && !showIntroduction && !terminal && !error && !exited && !(milestone?.revision === state.stateRevision && !!state.currentQuestion) && preparedPresentationKey !== incomingPresentationKey && blockedPresentationKey !== incomingPresentationKey
+  const onQuestionPrepared = useCallback((binding: { assessmentId: string; attemptId: string; step: string; stateRevision: number }) => {
+    const currentBinding = authoritativeQuestion.current
+    if (!currentBinding || binding.assessmentId !== currentBinding.assessmentId || binding.attemptId !== currentBinding.attemptId || binding.step !== currentBinding.step || binding.stateRevision !== currentBinding.stateRevision) return
+    const key = `${binding.assessmentId}:${binding.attemptId}:${binding.step}:${binding.stateRevision}`
     setPreparedPresentationKey((old) => old === key ? old : key)
-  }, [assessmentId, state?.stateRevision])
+  }, [])
+  const onPreparationBlocked = useCallback((binding: { assessmentId: string; attemptId: string; step: string; stateRevision: number }) => {
+    const currentBinding = authoritativeQuestion.current
+    if (!currentBinding || binding.assessmentId !== currentBinding.assessmentId || binding.attemptId !== currentBinding.attemptId || binding.step !== currentBinding.step || binding.stateRevision !== currentBinding.stateRevision) return
+    setBlockedPresentationKey(`${binding.assessmentId}:${binding.attemptId}:${binding.step}:${binding.stateRevision}`)
+  }, [])
   useEffect(() => {
     const before = previous.current
     if (state && before?.assessmentId === state.assessmentId && state.stateRevision > before.stateRevision && before.activeModel && state.activeModel && before.activeModel !== state.activeModel && state.currentQuestion) {
@@ -72,11 +81,12 @@ export const Assessment = ({ assessmentId }: { assessmentId?: string }) => {
     previousOrdinary.current = { assessmentId: state.assessmentId, question: state.currentQuestion, revision: state.stateRevision }
   }, [assessmentId, retainPreviousPresentation, state])
   const activeMilestone = milestone?.revision === state?.stateRevision && state?.currentQuestion ? milestone : null
-  const renderQuestion = (question: NonNullable<typeof incomingQuestion>, revision: number, readOnly: boolean, visible: boolean, onPrepared?: (question: NonNullable<typeof incomingQuestion>) => void) => {
+  const renderQuestion = (question: NonNullable<typeof incomingQuestion>, revision: number, mode: 'authoritative' | 'retained', visible: boolean, onPrepared?: (binding: { assessmentId: string; attemptId: string; step: string; stateRevision: number }) => void) => {
     const binding = { assessmentId: state?.assessmentId ?? assessmentId ?? '', attemptId: question.attemptId, step: question.currentStep, stateRevision: revision }
-    return <AssessmentQuestion key={`${binding.assessmentId}:${question.attemptId}`} assessmentId={binding.assessmentId} stateRevision={revision} question={question} busy={busy} locked={hasPending || readOnly} localRecoveryRequired={!readOnly && learner.localRecoveryRequired} onMarkActivityStarted={() => learner.markActivityStarted(binding)} onSubmit={(id) => learner.submitChoice(id, binding)} onOperation={(intent, issuedBinding = binding) => learner.submitOperation(intent, issuedBinding)} onRetrySaved={learner.retrySaved} onPrepared={onPrepared} presentationVisible={visible} onCheck={() => learner.refresh()} />
+    const retained = mode === 'retained'
+    return <div key={`${binding.assessmentId}:${question.attemptId}`} className="min-w-0" aria-hidden={!visible || undefined} inert={!visible || undefined} style={!visible ? { position: 'absolute', top: 0, left: '-10000px', width: '100%', visibility: 'hidden', pointerEvents: 'none' } : undefined}><AssessmentQuestion assessmentId={binding.assessmentId} stateRevision={revision} question={question} busy={busy} locked={hasPending || retained} localRecoveryRequired={!retained && learner.localRecoveryRequired} onMarkActivityStarted={() => retained ? false : learner.markActivityStarted(binding)} onSubmit={(id) => retained ? Promise.resolve('not_sent') : learner.submitChoice(id, binding)} onOperation={(intent, issuedBinding = binding) => retained ? Promise.resolve('not_sent') : learner.submitOperation(intent, issuedBinding)} onRetrySaved={learner.retrySaved} onPrepared={onPrepared} onPreparationBlocked={onPreparationBlocked} presentationVisible={visible} presentationMode={mode} onCheck={() => learner.refresh()} /></div>
   }
-  const questionPresentation = state?.currentQuestion && issued ? <div className="relative min-w-0">{retainPreviousPresentation && previousQuestion ? renderQuestion(previousQuestion.question, previousQuestion.revision, true, true) : renderQuestion(state.currentQuestion, state.stateRevision, false, true, onQuestionPrepared)}{retainPreviousPresentation && state.currentQuestion && <div aria-hidden="true" style={{ position: 'absolute', top: 0, left: '-10000px', width: '100%', visibility: 'hidden', pointerEvents: 'none' }}>{renderQuestion(state.currentQuestion, state.stateRevision, false, false, onQuestionPrepared)}</div>}</div> : null
+  const questionPresentation = state?.currentQuestion && issued ? <div className="relative min-w-0">{retainPreviousPresentation && previousQuestion && renderQuestion(previousQuestion.question, previousQuestion.revision, 'retained', true)}{renderQuestion(state.currentQuestion, state.stateRevision, 'authoritative', !retainPreviousPresentation, onQuestionPrepared)}</div> : null
   const exit = () => {
     if (operation === 'submitting' || hasPending) { setExitNotice(true); return }
     setExited(true)

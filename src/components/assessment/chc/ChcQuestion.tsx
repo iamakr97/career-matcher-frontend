@@ -1,4 +1,4 @@
-﻿import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { AssessmentMedia } from '@/components/assessment/AssessmentMedia'
@@ -25,10 +25,10 @@ const validGrid = (s: AssessmentPerformanceStimulusDto | undefined) => { const r
 const validHighlight = (s: AssessmentPerformanceStimulusDto | undefined) => !!s && validGrid(s) && !!s.highlightOrder?.length && s.highlightOrder.every((token) => { const match = /^r([1-9]\d*)c([1-9]\d*)$/.exec(token); return !!match && Number(match[1]) <= (s.gridRows ?? 0) && Number(match[2]) <= (s.gridColumns ?? 0) })
 const resourceKey = assessmentMediaIdentity
 const sameText = (a?: string, b?: string) => !!a && !!b && a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase()
-const missingGraphicalTokenBinding = (step: AssessmentPerformanceStepDto, _media: AssessmentMediaDto[]) => {
+const missingGraphicalTokenBinding = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[], group?: AssessmentOptionGroupDto, responseControlsRendered = false) => {
   if (['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap) return false
-  const stimulusTokens = chcVisibleStimulusTokens(step)
-  const responseTokens = chcVisibleResponseTokens(step)
+  const stimulusTokens = chcVisibleStimulusTokens(step, media, group, responseControlsRendered)
+  const responseTokens = chcVisibleResponseTokens(step, responseControlsRendered)
   const stimulusMissing = stimulusTokens.some((token) => resolveChcToken(token, step).kind === 'unavailable')
   const responseMissing = responseTokens.some((token) => resolveChcToken(token, step).kind === 'unavailable')
   return stimulusMissing || responseMissing
@@ -106,7 +106,7 @@ const ChcStaticQuestion = ({ question, step, busy, locked, onSubmit, onCheck }: 
   const currentStep = useRef(question.currentStep)
   useEffect(() => { currentStep.current = question.currentStep }, [question.currentStep])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const invalid = !group || group.choices.length < 2 || !!step.optionGroupId && group.groupId !== step.optionGroupId || step.event === 'presentation' && (step.responseKind !== null || !question.allowedOperations.includes('step')) || step.event === 'response' && (step.responseKind !== 'option' || !question.allowedOperations.includes('submit')) || visuals.conflict || invalidOptionMedia(question, group, step) || missingGraphicalTokenBinding(step, question.presentation.media) || !chcResponseAvailable(step, group, true)
+  const invalid = !group || group.choices.length < 2 || !!step.optionGroupId && group.groupId !== step.optionGroupId || step.event === 'presentation' && (step.responseKind !== null || !question.allowedOperations.includes('step')) || step.event === 'response' && (step.responseKind !== 'option' || !question.allowedOperations.includes('submit')) || visuals.conflict || invalidOptionMedia(question, group, step) || missingGraphicalTokenBinding(step, question.presentation.media, group, ['response', 'practice', 'presentation'].includes(step.event)) || !chcResponseAvailable(step, group, true)
   const send = async (intent: AssessmentOperationIntent): Promise<OperationOutcome> => {
     if (!mounted.current || sending.current || busy || locked || !question.allowedOperations.includes(intent.operation)) return 'not_sent'
     const issuedStep = question.currentStep
@@ -247,7 +247,8 @@ const ChcNativeStep = ({ question, step, busy, locked, gapActive = false, phaseL
   const hasStudyMaterial = !!(step.exposureGap || s?.currentEvent || s?.current || s?.studyText?.trim() || s?.studyPairs?.length || s?.studyFacts?.length || s?.rowA?.length || s?.rowB?.length || s?.tokens?.length || s?.numberTokens?.length || validHighlight(s) || chcStimulusMedia(step, question.presentation.media).length)
   const hasCueMaterial = !!(s?.cue?.trim() || chcStimulusMedia(step, question.presentation.media).length)
   const hasInterferenceMaterial = !!(s?.text?.trim() || s?.cue?.trim() || s?.currentEvent || s?.current || s?.tokens?.length || s?.numberTokens?.length || chcStimulusMedia(step, question.presentation.media).length)
-  const missingTokenBinding = missingGraphicalTokenBinding(step, question.presentation.media)
+  const responseControlVisible = showOptions || step.event === 'presentation' || step.event === 'response' && step.responseKind !== null && !group
+  const missingTokenBinding = missingGraphicalTokenBinding(step, question.presentation.media, group, responseControlVisible)
   const duration = timing.durationMs
   const invalidDuration = duration !== null && (!Number.isFinite(duration) || duration < 0 || step.event === 'response' && duration === 0)
   const missingSequentialTiming = sequential && duration === null
@@ -639,7 +640,10 @@ const BatchExecutor = ({ assessmentId, stateRevision, question, activity, busy, 
     const presentation = activity.steps[index + 1]
     return step.taskMode === 'visual_memory' && step.event === 'study' && resolveChcStepTiming(question, step).sequential && !step.exposureGap && presentation?.event === 'presentation' && !coordinatedTwoBack(question, activity.steps, index)
   })
-  const missingGraphicalStep = activity.steps.find((item) => missingGraphicalTokenBinding(item, item.presentation.media))
+  const missingGraphicalStep = activity.steps.find((item) => {
+    const itemGroup = groupFor({ ...question, presentation: item.presentation }, item)
+    return missingGraphicalTokenBinding(item, item.presentation.media, itemGroup, !!itemGroup && ['response', 'practice', 'presentation'].includes(item.event) || item.event === 'response' && item.responseKind !== null && !itemGroup)
+  })
   const missingArtworkStep = activity.steps.find((item) => missingRequiredArtwork({ ...question, presentation: item.presentation }, item, groupFor({ ...question, presentation: item.presentation }, item), item.event === 'response' || item.event === 'practice'))
   const preflightFailure = uncoordinatedOverlap ? 'Issued CHC activity cannot be administered safely' : missingGraphicalStep || missingArtworkStep ? 'Required CHC graphical material is unavailable' : ''
   const introStep = activity.steps[0]?.event === 'acknowledgement' ? activity.steps[0] : undefined

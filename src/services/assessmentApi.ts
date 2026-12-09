@@ -20,7 +20,7 @@ export const assessmentApi = createApi({
       transformResponse: (value: unknown, _meta, arg) => unwrap(value, (data) => parseState(data, arg.assessmentId)),
     }),
     generateReport: builder.mutation<AssessmentStateDto, { assessmentId: string }>({
-      query: ({ assessmentId }) => ({ url: `${root}/${encodeURIComponent(assessmentId)}/generate-report`, method: 'POST', cache: 'no-store' }),
+      query: ({ assessmentId }) => ({ url: `${root}/${encodeURIComponent(assessmentId)}/generate-report`, method: 'POST', body: {}, cache: 'no-store' }),
       transformResponse: (value: unknown, _meta, arg) => unwrap(value, (data) => parseState(data, arg.assessmentId)),
     }),
     getAssessmentReport: builder.query<AssessmentReportResponseDto, { assessmentId: string }>({

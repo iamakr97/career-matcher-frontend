@@ -35,6 +35,8 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const [error, setError] = useState<AssessmentError | null>(null)
   const [operation, setOperation] = useState<Operation>('idle')
   const [pollCount, setPollCount] = useState(0)
+  const [reportGenerationUncertain, setReportGenerationUncertain] = useState(false)
+  const [resumeReportAuthorized, setResumeReportAuthorized] = useState(false)
   const [hasPending, setHasPending] = useState(false)
   const [hasContinuation, setHasContinuation] = useState(false)
   const [localRecovery, setLocalRecovery] = useState<AssessmentLocalRecoveryMarker | null>(null)
@@ -48,7 +50,8 @@ export const useAssessmentSession = (assessmentId?: string) => {
   const mounted = useRef(false)
   const scope = useRef(assessmentId)
   const generation = useRef(0)
-  const reportRequested = useRef(false)
+  const reportRetrievalGeneration = useRef(0)
+  const reportRequested = useRef<string | null>(null)
   const reportUncertain = useRef(false)
   const markerKey = assessmentId ? `career-matcher:assessment:${assessmentId}:started` : null
   const interruptionKey = assessmentId ? `career-matcher:assessment:${assessmentId}:interrupt` : null
@@ -79,8 +82,10 @@ export const useAssessmentSession = (assessmentId?: string) => {
       return false
     }
     if (previous && equalPisaValue(previous, next)) return true
-    if (previous?.reportId !== next.reportId || previous?.phase !== 'report_ready' && next.phase === 'report_ready') {
-      reportRequested.current = false
+    if (previous && (previous.reportId !== next.reportId || previous.phase !== next.phase)) setResumeReportAuthorized(false)
+    if (previous?.reportId !== next.reportId || previous?.phase !== 'report_ready' && next.phase === 'report_ready' || previous?.phase === 'report_ready' && next.phase !== 'report_ready') {
+      reportRetrievalGeneration.current += 1
+      reportRequested.current = null
       setReport(null)
     }
     current.current = next
@@ -150,7 +155,7 @@ export const useAssessmentSession = (assessmentId?: string) => {
     flight.current = null
     setOperation('idle')
   }
-  const refresh = useCallback(async (initial = false) => {
+  const refresh = useCallback(async (initial = false, explicit = false) => {
     const requestedId = assessmentId
     const token = generation.current
     if (!requestedId || !owned(requestedId, token)) return false
@@ -161,7 +166,15 @@ export const useAssessmentSession = (assessmentId?: string) => {
       if (owned(requestedId, token)) {
         const applied = commit(next, token)
         if (applied && pending.current) reconcile(pending.current, 'get')
-        else if (applied && !(reportUncertain.current && awaitingConfirmation(next))) { reportUncertain.current = false; setError(null) }
+        else if (applied) {
+          const accepted = current.current
+          if (explicit && accepted?.assessmentId === requestedId) {
+            if (awaitingConfirmation(accepted) || accepted.phase === 'report_failed') { reportUncertain.current = false; setReportGenerationUncertain(false); setResumeReportAuthorized(false) }
+            else if (accepted.phase === 'generating_report' && accepted.reportId) { reportUncertain.current = false; setReportGenerationUncertain(false); setResumeReportAuthorized(true); setPollCount(0) }
+            else if (accepted.phase === 'report_ready') { reportUncertain.current = false; setReportGenerationUncertain(false); setResumeReportAuthorized(false) }
+          }
+          if (!(reportUncertain.current && awaitingConfirmation(accepted ?? next))) setError(null)
+        }
         return applied
       }
     } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
@@ -172,17 +185,34 @@ export const useAssessmentSession = (assessmentId?: string) => {
     const requestedId = assessmentId
     const token = generation.current
     if (!requestedId || !owned(requestedId, token)) return
+    const retrievalGeneration = reportRetrievalGeneration.current
     const owner = begin('report')
     if (!owner) return
-    reportRequested.current = true
+    const initialIdentity = `${requestedId}:${current.current?.reportId ?? ''}`
+    reportRequested.current = initialIdentity
+    let reconcileReportState = false
     try {
       const next = await readReport({ assessmentId: requestedId }, false).unwrap()
       const authoritative = current.current
-      if (owned(requestedId, token) && next.assessmentId === requestedId && authoritative?.assessmentId === requestedId && authoritative.phase === 'report_ready' && authoritative.reportId !== null && next.reportId === authoritative.reportId && (next.status !== 'ready' || next.stage === 'complete' && !!next.generatedAt && !!next.html && !!next.content)) { setReport(next); setError(null) }
-      else if (owned(requestedId, token)) setError({ message: 'The report response did not match the current assessment report. Check its current state and try loading again.', ambiguous: false, fields: {} })
-    } catch (cause) { if (owned(requestedId, token)) setError(assessmentError(cause)) }
-    finally { end(owner, requestedId, token) }
-  }, [assessmentId, readReport])
+      const configuredModels = authoritative?.models.map((item) => item.model) ?? []
+      const readyMatchesModels = next.status !== 'ready' || !!next.content && next.content.chapters.length === configuredModels.length && next.content.summary.modelOverviews.length === configuredModels.length && configuredModels.every((model, index) => next.content?.chapters[index]?.model === model && next.content.summary.modelOverviews[index]?.model === model && next.content.summary.modelOverviews[index]?.availability === next.content.chapters[index]?.availability)
+      if (owned(requestedId, token) && reportRetrievalGeneration.current === retrievalGeneration && reportRequested.current === initialIdentity && next.assessmentId === requestedId && authoritative?.assessmentId === requestedId && authoritative.phase === 'report_ready' && authoritative.status === 'completed' && authoritative.reportId !== null && next.reportId === authoritative.reportId && (next.status !== 'ready' || next.stage === 'complete' && !!next.generatedAt && !!next.html && !!next.content && readyMatchesModels)) {
+        setReport(next)
+        if (next.status === 'failed') { setError({ message: 'The report service marked this report as failed. Checking the current assessment state.', ambiguous: false, fields: {} }); reconcileReportState = true }
+        else setError(null)
+      }
+      else if (owned(requestedId, token) && reportRetrievalGeneration.current === retrievalGeneration) setError({ message: 'The report response did not match the current assessment report. Check its current state and try loading again.', ambiguous: false, fields: {} })
+    } catch (cause) {
+      if (owned(requestedId, token)) {
+        const failure = assessmentError(cause)
+        setError(failure)
+        reconcileReportState = failure.reason === 'REPORT_NOT_STARTED' || failure.reason === 'PROCESSING_UNAVAILABLE'
+      }
+    } finally {
+      end(owner, requestedId, token)
+      if (reconcileReportState && owned(requestedId, token)) void refresh()
+    }
+  }, [assessmentId, readReport, refresh])
   useEffect(() => {
     const token = ++generation.current
     mounted.current = true
@@ -191,8 +221,11 @@ export const useAssessmentSession = (assessmentId?: string) => {
     pending.current = null
     continuation.current = null
     flight.current = null
-    reportRequested.current = false
+    reportRequested.current = null
+    reportRetrievalGeneration.current += 1
     reportUncertain.current = false
+    setReportGenerationUncertain(false)
+    setResumeReportAuthorized(false)
     if (interruptionKey) {
       try {
         const raw = window.sessionStorage.getItem(interruptionKey)
@@ -225,10 +258,11 @@ export const useAssessmentSession = (assessmentId?: string) => {
     return () => document.removeEventListener('visibilitychange', update)
   }, [])
   useEffect(() => {
-    if (state?.phase === 'report_ready' && state.status === 'completed' && !reportRequested.current && operation === 'idle') void fetchReport()
+    const identity = state ? `${state.assessmentId}:${state.reportId ?? ''}` : ''
+    if (state?.phase === 'report_ready' && state.status === 'completed' && reportRequested.current !== identity && operation === 'idle') void fetchReport()
   }, [state, operation, fetchReport])
   useEffect(() => {
-    if (!state || !processing(state) && !(state.phase === 'report_ready' && (report?.status === 'processing' || report?.status === 'pending' || error?.reason === 'REPORT_NOT_STARTED')) || state.currentQuestion || pollCount >= 12 || operation !== 'idle' || !pageVisible) return
+    if (!state || !processing(state) && !(state.phase === 'report_ready' && (report?.status === 'processing' || report?.status === 'pending' || error?.reason === 'REPORT_NOT_STARTED')) || state.currentQuestion || pending.current || pollCount >= 12 || operation !== 'idle' || !pageVisible) return
     const timer = window.setTimeout(() => {
       if (document.hidden) return
       setPollCount((count) => count + 1)
@@ -379,32 +413,38 @@ export const useAssessmentSession = (assessmentId?: string) => {
   }
   const retrySaved = async () => { if (pending.current) { trace('replay', pending.current); await send(pending.current) } }
   const retryContinuation = async () => { if (continuation.current && continuationPhase(current.current)) { trace('continuation replay', continuation.current); await send(continuation.current) } }
+  const retryReportRetrieval = () => { setPollCount(0); void fetchReport() }
   const generateReport = async () => {
     const requestedId = assessmentId
     const token = generation.current
     const saved = current.current
-    if (!requestedId || !owned(requestedId, token) || !saved || pending.current || error?.ambiguous || !awaitingConfirmation(saved) && !(saved.phase === 'report_failed' && saved.status === 'active' && saved.activeModel === null && saved.currentQuestion === null)) return
+    const resume = !!saved && saved.phase === 'generating_report' && resumeReportAuthorized && !reportGenerationUncertain
+    if (!requestedId || !owned(requestedId, token) || !saved || pending.current || reportGenerationUncertain || !awaitingConfirmation(saved) && !(saved.phase === 'report_failed' && saved.status === 'active' && saved.activeModel === null && saved.currentQuestion === null) && !resume) return
     const owner = begin('generating')
     if (!owner) return
     reportUncertain.current = false
+    setResumeReportAuthorized(false)
     setError(null)
     try {
       const next = await generate({ assessmentId: requestedId }).unwrap()
-      if (owned(requestedId, token) && commit(next, token) && next.phase === 'report_failed') setError({ message: 'Report preparation failed. Retry report preparation.', ambiguous: false, fields: {} })
+      if (owned(requestedId, token) && commit(next, token)) {
+        if (next.phase === 'report_failed') setError({ message: 'Report preparation failed. Retry report preparation.', ambiguous: false, fields: {} })
+        else if (next.phase === 'generating_report' || next.phase === 'report_ready') { setReportGenerationUncertain(false); setError(null) }
+      }
     } catch (cause) {
       if (owned(requestedId, token)) {
         const failure = assessmentError(cause)
         if (failure.ambiguous || failure.status === 409) {
           try {
             const next = await read({ assessmentId: requestedId }, false).unwrap()
-            if (owned(requestedId, token) && commit(next, token) && (next.phase === 'generating_report' || next.phase === 'report_ready')) { reportUncertain.current = false; setError(null); return }
-            if (owned(requestedId, token) && next.phase === 'report_failed') { reportUncertain.current = false; setError({ message: 'Report preparation failed. Retry report preparation.', ambiguous: false, fields: {} }); return }
+            if (owned(requestedId, token) && commit(next, token) && (next.phase === 'generating_report' || next.phase === 'report_ready')) { reportUncertain.current = false; setReportGenerationUncertain(false); setError(null); return }
+            if (owned(requestedId, token) && commit(next, token) && next.phase === 'report_failed') { reportUncertain.current = false; setReportGenerationUncertain(false); setError({ message: 'Report preparation failed. Retry report preparation.', ambiguous: false, fields: {} }); return }
           } catch { /* Keep the original report request error available for retry. */ }
         }
-        if (owned(requestedId, token)) { reportUncertain.current = failure.ambiguous || failure.status === 409; setError(reportUncertain.current ? { ...failure, ambiguous: true } : failure) }
+        if (owned(requestedId, token)) { reportUncertain.current = failure.ambiguous || failure.status === 409; setReportGenerationUncertain(reportUncertain.current); setError(reportUncertain.current ? { ...failure, ambiguous: true } : failure) }
       }
     } finally { end(owner, requestedId, token) }
   }
-  const checkAgain = async () => refresh()
-  return { state, report, error, operation, pollCount, hasPending, hasContinuation, localRecoveryRequired: !!localRecovery, activityStarted, inspectActivityRecovery, markActivityStarted, register, refresh: checkAgain, fetchReport, generateReport, submitChoice, submitOperation, retrySaved, retryContinuation }
+  const checkAgain = async () => refresh(false, true)
+  return { state, report, error, operation, pollCount, reportGenerationUncertain, resumeReportAuthorized, hasPending, hasContinuation, localRecoveryRequired: !!localRecovery, activityStarted, inspectActivityRecovery, markActivityStarted, register, refresh: checkAgain, fetchReport, retryReportRetrieval, generateReport, submitChoice, submitOperation, retrySaved, retryContinuation }
 }

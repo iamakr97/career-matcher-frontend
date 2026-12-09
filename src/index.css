@@ -1,4 +1,4 @@
-﻿@import 'tailwindcss';
+@import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/geist';
@@ -538,4 +538,6 @@
 .learner-app .choice-grid.chc-static-options .answer-text{text-align:center}
 .learner-app .chc-static-stimulus{display:grid;width:100%;min-width:0;min-height:0;place-items:center;gap:8px;padding:0;margin:0 0 12px;border:0;box-shadow:none;background:transparent}
 .learner-app .chc-static-stimulus img.chc-stimulus-media{display:block;width:auto;height:auto;min-width:0;max-width:100%;max-height:min(30vh,255px);object-fit:contain}
+@media(min-width:760px) and (max-height:800px){.learner-app .chc-static-stimulus img.chc-stimulus-media{max-height:min(29vh,210px)}}
+@media(min-width:760px) and (max-height:700px){.learner-app .chc-static-stimulus img.chc-stimulus-media{max-height:min(27vh,180px)}}
 @media(max-width:700px){.learner-app .choice-grid.chc-static-options{grid-template-columns:repeat(2,minmax(0,1fr))}.learner-app .chc-static-stimulus img.chc-stimulus-media{max-height:min(30vh,235px)}}

@@ -36,68 +36,54 @@ export const chcResponseCompositeArtwork = (step: AssessmentPerformanceStepDto, 
     return true
   })
 }
-export const chcVisibleTokens = (step: AssessmentPerformanceStepDto): string[] => {
-  if (['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap) return []
+const compositeVisible = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[], group?: AssessmentOptionGroupDto, responseControlsRendered = false) => {
   const s = step.stimulus
-  if (!s) return step.event === 'response' || step.event === 'practice' || step.event === 'interference' ? step.responseTokens ?? [] : []
-  const currentPhase = ['study', 'cue', 'interference', 'presentation', 'response', 'practice'].includes(step.event)
-  const visibleComposite = !!(s.current || s.currentEvent?.token) && !!(s.media || s.tokenMedia)
-  const current = currentPhase ? [s.cue, visibleComposite ? undefined : s.current, visibleComposite ? undefined : s.currentEvent?.token].filter((token): token is string => !!token) : []
-  if (step.event === 'study') {
-    const row = step.phase === 'study_row_A' ? s.rowA ?? [] : step.phase === 'study_row_B' ? s.rowB ?? [] : [...(s.rowA ?? []), ...(s.rowB ?? [])]
-    const direct = !s.current && !s.currentEvent && !visibleComposite ? [...(s.tokens ?? []), ...(s.numberTokens?.map(String) ?? [])] : []
-    return [...current, ...direct, ...row, ...(s.studyPairs?.flatMap((pair) => [pair.cue, pair.target, ...(pair.targetSequence ?? [])]) ?? [])].filter((token): token is string => !!token)
-  }
-  if (['response', 'practice'].includes(step.event)) {
-    const graphicalResponse = step.questionType !== 'ordered_position_sequence' && step.responseKind !== 'cell' && step.responseKind !== 'cell_set'
-    const sample = !visibleComposite && ['presentation', 'response', 'practice'].includes(step.event) ? [s.sample, s.candidate] : []
-    return [...current, ...sample.filter((token): token is string => !!token), ...(graphicalResponse ? step.responseTokens ?? [] : [])]
-  }
-  if (step.event === 'interference') return [...current, ...(!s.current && !s.currentEvent && !visibleComposite ? s.tokens ?? [] : [])]
-  if (step.event === 'presentation' || step.event === 'cue') {
-    const direct = !s.current && !s.currentEvent && !visibleComposite ? [...(s.tokens ?? []), ...(s.numberTokens?.map(String) ?? [])] : []
-    const rows = step.event === 'presentation' && !visibleComposite ? [...(s.rowA ?? []), ...(s.rowB ?? []), ...(s.cells ?? [])] : []
-    const sample = step.event === 'presentation' && !visibleComposite ? [s.sample, s.candidate] : []
-    return [...current, ...direct, ...rows, ...sample.filter((token): token is string => !!token)]
-  }
-  return []
+  const token = s?.currentEvent?.token ?? s?.current
+  const composite = token ? s?.media ?? s?.tokenMedia : undefined
+  if (!composite || !visual(composite)) return false
+  const identity = assessmentMediaIdentity(composite)
+  const explicitlyBound = s?.tokenBindings?.some((binding) => assessmentMediaIdentity(binding.media) === identity) ?? false
+  const projected = !explicitlyBound && media.some((item) => assessmentMediaIdentity(item) === identity && stimulus(item) && item.role !== 'baseline')
+  const responseOwned = chcResponseCompositeArtwork(step, media, group, responseControlsRendered).some((item) => assessmentMediaIdentity(item) === identity)
+  return projected || responseOwned
 }
-export const chcVisibleStimulusTokens = (step: AssessmentPerformanceStepDto): string[] => {
+export const chcVisibleStimulusTokens = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[] = [], group?: AssessmentOptionGroupDto, responseControlsRendered = false): string[] => {
   if (['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap) return []
   const s = step.stimulus
   if (!s) return []
-  const currentToken = s.currentEvent?.token ?? s.current
-  const currentMedia = s.media ?? s.tokenMedia
-  const currentResolution = currentToken ? resolveChcToken(currentToken, step) : { kind: 'unavailable' as const }
-  const compositeVisible = !!currentMedia && currentResolution.kind === 'media' && assessmentMediaIdentity(currentResolution.media) === assessmentMediaIdentity(currentMedia)
+  const ownsComposite = compositeVisible(step, media, group, responseControlsRendered)
   const visible: string[] = []
   if (['study', 'cue', 'interference', 'presentation', 'response', 'practice'].includes(step.event)) {
-    if (s.cue && !compositeVisible) visible.push(s.cue)
-    if (s.currentEvent?.token && !compositeVisible) visible.push(s.currentEvent.token)
-    else if (s.current && !compositeVisible) visible.push(s.current)
+    if (s.cue && !ownsComposite) visible.push(s.cue)
+    if (s.currentEvent?.token && !ownsComposite) visible.push(s.currentEvent.token)
+    else if (s.current && !ownsComposite) visible.push(s.current)
   }
   if (step.event === 'study') {
     const tokens = s.tokens ?? s.numberTokens?.map(String) ?? []
-    if (!s.current && !s.currentEvent && !compositeVisible) visible.push(...tokens)
-    if (!compositeVisible && step.phase === 'study_row_A') visible.push(...(s.rowA ?? []))
-    else if (!compositeVisible && step.phase === 'study_row_B') visible.push(...(s.rowB ?? []))
-    else if (!compositeVisible && !step.phase?.startsWith('study_row_')) visible.push(...(s.rowA ?? []), ...(s.rowB ?? []))
-    if (!step.phase?.startsWith('study_row_')) visible.push(...(s.studyPairs?.flatMap((pair) => [pair.cue, pair.target, ...(pair.targetSequence ?? [])].filter((token): token is string => !!token)) ?? []))
+    if (!s.current && !s.currentEvent && !ownsComposite) visible.push(...tokens)
+    if (!ownsComposite && step.phase === 'study_row_A') visible.push(...(s.rowA ?? []))
+    else if (!ownsComposite && step.phase === 'study_row_B') visible.push(...(s.rowB ?? []))
+    if (s.studyPairs) visible.push(...(s.studyPairs.flatMap((pair) => [pair.cue, pair.target, ...(pair.targetSequence ?? [])].filter((token): token is string => !!token))))
   } else if (step.event === 'interference') {
-    if (!s.current && !s.currentEvent && !compositeVisible) visible.push(...(s.tokens ?? []))
+    if (!s.current && !s.currentEvent && !ownsComposite) visible.push(...(s.tokens ?? s.numberTokens?.map(String) ?? []))
   } else if (step.event === 'presentation') {
-    if (!s.current && !s.currentEvent && !compositeVisible) visible.push(...(s.tokens ?? s.numberTokens?.map(String) ?? []))
-    if (!compositeVisible) visible.push(...(s.cells ?? []))
-    if (!compositeVisible) visible.push(...(s.sample ? [s.sample] : []), ...(s.candidate ? [s.candidate] : []))
+    if (!s.current && !s.currentEvent && !ownsComposite) visible.push(...(s.tokens ?? s.numberTokens?.map(String) ?? []))
+    if (s.rowA && !ownsComposite) visible.push(...s.rowA)
+    if (s.rowB && !ownsComposite) visible.push(...s.rowB)
+    if (!ownsComposite) visible.push(...(s.cells ?? []))
+    if (!ownsComposite) visible.push(...(s.sample ? [s.sample] : []), ...(s.candidate ? [s.candidate] : []))
   } else if (['response', 'practice'].includes(step.event)) {
-    if (!compositeVisible && s.sample) visible.push(s.sample)
-    if (!compositeVisible && s.candidate) visible.push(s.candidate)
+    if (!ownsComposite && s.sample) visible.push(s.sample)
+    if (!ownsComposite && s.candidate) visible.push(s.candidate)
   }
   return visible.filter((token) => token.trim().length > 0)
 }
-export const chcVisibleResponseTokens = (step: AssessmentPerformanceStepDto): string[] => {
+export const chcVisibleResponseTokens = (step: AssessmentPerformanceStepDto, responseControlsRendered = false): string[] => {
   if (!['response', 'practice'].includes(step.event) || step.exposureGap || ['hide', 'retention', 'playback'].includes(step.event)) return []
-  if (step.questionType === 'ordered_position_sequence' || step.responseKind === 'cell' || step.responseKind === 'cell_set') return []
+  if (step.event === 'practice' || step.responseKind === 'option' || step.questionType === 'ordered_position_sequence' || step.responseKind === 'cell' || step.responseKind === 'cell_set') return []
+  if (!responseControlsRendered) return []
+  if (step.responseKind !== 'ordered' && step.responseKind !== 'filtered_ordered') return []
+  if (step.event === 'interference') return []
   return step.responseTokens ?? []
 }
 const stimulus = (item: AssessmentMediaDto) => !item.optionId && ['stimulus', 'supporting', 'baseline', 'option', 'option_image'].includes(item.role) && visual(item)
@@ -110,28 +96,30 @@ const unique = (entries: AssessmentMediaDto[]) => {
     return true
   })
 }
-export const chcStimulusMedia = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[]): AssessmentMediaDto[] => {
+export const chcStimulusMedia = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[], group?: AssessmentOptionGroupDto, responseControlsRendered = false): AssessmentMediaDto[] => {
   if (['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap) return []
   const bound = step.stimulus?.media ?? step.stimulus?.tokenMedia
   const current = bound && !bound.optionId && !['option', 'option_icon', 'option_image', 'palette', 'baseline'].includes(bound.role) && visual(bound) ? [bound] : []
   const useProjected = step.event !== 'acknowledgement'
   const projected = useProjected ? media.filter(stimulus) : []
-  const tokens = chcVisibleStimulusTokens(step)
+  const tokens = chcVisibleStimulusTokens(step, media, group, responseControlsRendered)
   const tokenMedia = tokens.map((token) => resolveChcToken(token, step)).flatMap((result) => result.kind === 'media' ? [result.media] : [])
   const sampleMedia = step.stimulus?.sample && tokens.includes(step.stimulus.sample) ? step.stimulus.sampleMedia : undefined
   return unique([...projected, ...current, ...(sampleMedia ? [sampleMedia] : []), ...tokenMedia])
 }
-const requiredStimulusMedia = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[]) => {
+const requiredStimulusMedia = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[], group?: AssessmentOptionGroupDto, responseControlsRendered = false) => {
   const explicitlyBound = new Set([step.stimulus?.media, step.stimulus?.tokenMedia, ...(step.stimulus?.tokenBindings?.map((binding) => binding.media) ?? [])].filter((item): item is AssessmentMediaDto => !!item).map((item) => `${item.mediaId}:${item.url}`))
-  return chcStimulusMedia(step, media).filter((item) => item.role !== 'supporting' || explicitlyBound.has(`${item.mediaId}:${item.url}`))
+  return chcStimulusMedia(step, media, group, responseControlsRendered).filter((item) => item.role !== 'supporting' || explicitlyBound.has(`${item.mediaId}:${item.url}`))
 }
 export const chcRequiredVisualMedia = (step: AssessmentPerformanceStepDto, presentation: AssessmentPresentationDto, group: AssessmentOptionGroupDto | undefined, showOptions: boolean): AssessmentMediaDto[] => {
   const options = showOptions && group ? choiceMedia({ ...presentation, options: [group] }, group).options.flatMap(({ choice, media }) => media.filter((item) => visual(item) && essentialChoiceOption(choice, item))) : []
   const cells = (showOptions || step.event === 'presentation') ? step.stimulus?.cellMediaRows?.flat().filter(visual) ?? [] : []
-  const sample = step.stimulus?.sampleMedia && visual(step.stimulus.sampleMedia) && (showOptions || ['presentation', 'study'].includes(step.event)) ? [step.stimulus.sampleMedia] : []
+  const cellResponse = step.responseKind === 'cell' || step.responseKind === 'cell_set'
+  const sampleVisible = step.event === 'presentation' || ['study', 'response', 'practice'].includes(step.event) && !cellResponse || showOptions && cellResponse
+  const sample = step.stimulus?.sampleMedia && visual(step.stimulus.sampleMedia) && sampleVisible ? [step.stimulus.sampleMedia] : []
   const baseline = ['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap ? [] : presentation.media.filter((item) => !item.optionId && item.role === 'baseline' && visual(item))
   const graphicalResponse = step.event === 'response' && (step.responseKind === 'ordered' || step.responseKind === 'filtered_ordered') && step.questionType !== 'ordered_position_sequence'
   const responseTokens = graphicalResponse ? step.responseTokens ?? [] : []
-  const tokenMedia = step.stimulus?.tokenBindings?.filter((binding) => responseTokens.includes(binding.token)).map((binding) => binding.media) ?? []
-  return unique([...requiredStimulusMedia(step, presentation.media), ...baseline, ...options, ...cells, ...sample, ...tokenMedia])
+  const boundResponseMedia = step.stimulus?.tokenBindings?.filter((binding) => responseTokens.includes(binding.token)).map((binding) => binding.media) ?? []
+  return unique([...requiredStimulusMedia(step, presentation.media, group, showOptions && !!group), ...baseline, ...options, ...cells, ...sample, ...boundResponseMedia])
 }

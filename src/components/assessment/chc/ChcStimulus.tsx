@@ -21,7 +21,7 @@ export const ChcStimulus = ({ step, media, group, responseControlsRendered = fal
     return <div className="mt-3 text-center"><p className="mb-2 text-sm text-slate-600">You will remember positions in a grid.</p><div className="mx-auto grid w-full max-w-[240px] gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))` }}>{Array.from({ length: rows * columns }, (_, index) => <span key={index} className="aspect-square rounded-md border-2 border-slate-300 bg-white" />)}</div></div>
   }
   const s = step.stimulus
-  const assets = chcStimulusMedia(step, media)
+  const assets = chcStimulusMedia(step, media, group, responseControlsRendered)
   const responseOwned = new Set(chcResponseCompositeArtwork(step, media, group, responseControlsRendered).map(assessmentMediaIdentity))
   const targetAssets = media.filter((item) => !item.optionId && item.role === 'baseline' && (item.mediaType === 'image' || item.mediaType === 'svg'))
   const boundTokenAssets = new Set(s?.tokenBindings?.map((binding) => assessmentMediaIdentity(binding.media)) ?? [])

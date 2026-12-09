@@ -21,8 +21,6 @@ export const resolveChcToken = (token: string, step?: AssessmentPerformanceStepD
   if (token in authoredGlyphs) return { kind: 'glyph', glyph: authoredGlyphs[token] }
   if (/^\d+(?:\.\d+)?$/.test(token.trim())) return { kind: 'text', text: token }
   if (/\.(?:svg|png|jpe?g|webp)$/i.test(token.trim())) return { kind: 'unavailable' }
-  const graphicalFamily = !!step && (['picture_pattern_selection', 'shape_spatial', 'learn_remember'].includes(step.responseFamily) || ['visual_memory', 'sequence_memory', 'learn_retain_retrieve'].includes(step.taskMode))
-  if (graphicalFamily && /^(?:star|square|triangle|circle|diamond|striped|dotted)(?:[_ -].*)?$/i.test(token.trim())) return { kind: 'unavailable' }
   return { kind: 'text', text: token }
 }
 export const chcResponseCompositeArtwork = (step: AssessmentPerformanceStepDto, media: AssessmentMediaDto[], group: AssessmentOptionGroupDto | undefined, responseControlsRendered: boolean): AssessmentMediaDto[] => {
@@ -64,6 +62,44 @@ export const chcVisibleTokens = (step: AssessmentPerformanceStepDto): string[] =
   }
   return []
 }
+export const chcVisibleStimulusTokens = (step: AssessmentPerformanceStepDto): string[] => {
+  if (['hide', 'retention', 'playback'].includes(step.event) || step.exposureGap) return []
+  const s = step.stimulus
+  if (!s) return []
+  const currentToken = s.currentEvent?.token ?? s.current
+  const currentMedia = s.media ?? s.tokenMedia
+  const currentResolution = currentToken ? resolveChcToken(currentToken, step) : { kind: 'unavailable' as const }
+  const compositeVisible = !!currentMedia && currentResolution.kind === 'media' && assessmentMediaIdentity(currentResolution.media) === assessmentMediaIdentity(currentMedia)
+  const visible: string[] = []
+  if (['study', 'cue', 'interference', 'presentation', 'response', 'practice'].includes(step.event)) {
+    if (s.cue && !compositeVisible) visible.push(s.cue)
+    if (s.currentEvent?.token && !compositeVisible) visible.push(s.currentEvent.token)
+    else if (s.current && !compositeVisible) visible.push(s.current)
+  }
+  if (step.event === 'study') {
+    const tokens = s.tokens ?? s.numberTokens?.map(String) ?? []
+    if (!s.current && !s.currentEvent && !compositeVisible) visible.push(...tokens)
+    if (!compositeVisible && step.phase === 'study_row_A') visible.push(...(s.rowA ?? []))
+    else if (!compositeVisible && step.phase === 'study_row_B') visible.push(...(s.rowB ?? []))
+    else if (!compositeVisible && !step.phase?.startsWith('study_row_')) visible.push(...(s.rowA ?? []), ...(s.rowB ?? []))
+    if (!step.phase?.startsWith('study_row_')) visible.push(...(s.studyPairs?.flatMap((pair) => [pair.cue, pair.target, ...(pair.targetSequence ?? [])].filter((token): token is string => !!token)) ?? []))
+  } else if (step.event === 'interference') {
+    if (!s.current && !s.currentEvent && !compositeVisible) visible.push(...(s.tokens ?? []))
+  } else if (step.event === 'presentation') {
+    if (!s.current && !s.currentEvent && !compositeVisible) visible.push(...(s.tokens ?? s.numberTokens?.map(String) ?? []))
+    if (!compositeVisible) visible.push(...(s.cells ?? []))
+    if (!compositeVisible) visible.push(...(s.sample ? [s.sample] : []), ...(s.candidate ? [s.candidate] : []))
+  } else if (['response', 'practice'].includes(step.event)) {
+    if (!compositeVisible && s.sample) visible.push(s.sample)
+    if (!compositeVisible && s.candidate) visible.push(s.candidate)
+  }
+  return visible.filter((token) => token.trim().length > 0)
+}
+export const chcVisibleResponseTokens = (step: AssessmentPerformanceStepDto): string[] => {
+  if (!['response', 'practice'].includes(step.event) || step.exposureGap || ['hide', 'retention', 'playback'].includes(step.event)) return []
+  if (step.questionType === 'ordered_position_sequence' || step.responseKind === 'cell' || step.responseKind === 'cell_set') return []
+  return step.responseTokens ?? []
+}
 const stimulus = (item: AssessmentMediaDto) => !item.optionId && ['stimulus', 'supporting', 'baseline', 'option', 'option_image'].includes(item.role) && visual(item)
 const unique = (entries: AssessmentMediaDto[]) => {
   const bindings = new Set<string>()
@@ -80,7 +116,7 @@ export const chcStimulusMedia = (step: AssessmentPerformanceStepDto, media: Asse
   const current = bound && !bound.optionId && !['option', 'option_icon', 'option_image', 'palette', 'baseline'].includes(bound.role) && visual(bound) ? [bound] : []
   const useProjected = step.event !== 'acknowledgement'
   const projected = useProjected ? media.filter(stimulus) : []
-  const tokens = chcVisibleTokens(step)
+  const tokens = chcVisibleStimulusTokens(step)
   const tokenMedia = tokens.map((token) => resolveChcToken(token, step)).flatMap((result) => result.kind === 'media' ? [result.media] : [])
   const sampleMedia = step.stimulus?.sample && tokens.includes(step.stimulus.sample) ? step.stimulus.sampleMedia : undefined
   return unique([...projected, ...current, ...(sampleMedia ? [sampleMedia] : []), ...tokenMedia])

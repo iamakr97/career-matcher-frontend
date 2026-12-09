@@ -2,8 +2,7 @@ import { useRef, useState, type CSSProperties } from 'react'
 import { Check, LoaderCircle } from 'lucide-react'
 import { AssessmentMedia, type AssessmentMediaAvailability, type MediaReadiness } from '@/components/assessment/AssessmentMedia'
 import { Button } from '@/components/ui/button'
-import { choiceMedia, resolveChoicePresentation } from '@/lib/assessment-media'
-import { assessmentMediaIdentity } from '@/lib/assessment-media'
+import { assessmentMediaIdentity, type ResolvedChoicePresentation } from '@/lib/assessment-media'
 import type { OperationOutcome } from '@/hooks/useAssessmentSession'
 import type { AssessmentChoiceInteractionDto, AssessmentQuestionDto } from '@/types/assessment'
 import stronglyNegative from '@/assets/svg/strongly-negative.svg'
@@ -56,14 +55,12 @@ const confidenceIcons: Record<string, string> = { 'not at all confident': confid
 const intentionIcons: Record<string, string> = { 'definitely not': intentionDefinitelyNot, 'probably not': intentionProbablyNot, 'not sure yet': intentionNotSure, 'probably yes': intentionProbablyYes, 'definitely yes': intentionDefinitelyYes }
 const frequencyIcons: Record<string, string> = { never: frequencyNever, rarely: frequencyRarely, sometimes: frequencySometimes, often: frequencyOften, 'almost always': frequencyAlmostAlways }
 
-interface Props { question: AssessmentQuestionDto; stateRevision: number; interaction: AssessmentChoiceInteractionDto; busy: boolean; locked: boolean; presentationVisible?: boolean; stimulusBlocked: boolean; mediaPreparationAttempt: number; onSubmit: (selected: string) => Promise<OperationOutcome>; onRequiredMediaAvailability: (availability: AssessmentMediaAvailability, preparationAttempt: number) => void; onCheck: () => void; preceding: (string | undefined)[] }
+interface Props { question: AssessmentQuestionDto; stateRevision: number; interaction: AssessmentChoiceInteractionDto; resolved: ResolvedChoicePresentation; busy: boolean; locked: boolean; presentationVisible?: boolean; stimulusBlocked: boolean; mediaPreparationAttempt: number; onSubmit: (selected: string) => Promise<OperationOutcome>; onRequiredMediaAvailability: (availability: AssessmentMediaAvailability, preparationAttempt: number) => void; onCheck: () => void; preceding: (string | undefined)[] }
 const same = (a?: string, b?: string) => !!a && !!b && a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
-const labelFor = (choice: { text?: string; value?: string; pair?: string[]; values?: string[] }) => choice.text?.trim() || choice.pair?.join(' Â· ').trim() || choice.values?.join(' Â· ').trim() || choice.value?.trim() || ''
-export const ChoiceQuestion = ({ question, interaction, busy, locked, presentationVisible = true, stimulusBlocked, mediaPreparationAttempt, onSubmit, onRequiredMediaAvailability, onCheck, preceding }: Props) => {
-  const resolved = resolveChoicePresentation(question)
+const labelFor = (choice: { text?: string; value?: string; pair?: string[]; values?: string[] }) => choice.text?.trim() || choice.pair?.join(' · ').trim() || choice.values?.join(' · ').trim() || choice.value?.trim() || ''
+export const ChoiceQuestion = ({ question, interaction, resolved, busy, locked, presentationVisible = true, stimulusBlocked, mediaPreparationAttempt, onSubmit, onRequiredMediaAvailability, onCheck, preceding }: Props) => {
   const group = resolved.group
-  const associated = group ? choiceMedia(question.presentation, group) : undefined
-  const options = associated?.options ?? []
+  const options = resolved.options
   const kind = resolved.kind
   const reactionScale = options.length === 5 && (question.model === 'riasec' && question.presentation.layout === 'option_list' || interaction.responseFamily === 'agreement') && options.every(({ choice }) => !!reactionIcons[labelFor(choice).trim().toLowerCase()])
   const family = interaction.responseFamily
@@ -103,8 +100,8 @@ export const ChoiceQuestion = ({ question, interaction, busy, locked, presentati
   }
   if (invalid) return <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive"><span>This issued response format is unavailable.</span><Button type="button" variant="outline" disabled={busy} onClick={onCheck}>Check current state</Button></div>
   const scale = kind === 'scale' || kind === 'comparison' || illustratedScale
-  const gridStyle = kind === 'cards' ? 'choice-grid visual illustrated grid grid-cols-2' : kind === 'comparison' ? 'choice-grid scale compare-scale grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))]' : kind === 'compact' ? 'choice-grid compact' : scale ? `choice-grid scale grid ${illustratedScale ? 'reactions ' : ''}grid-cols-[repeat(auto-fit,minmax(120px,1fr))]` : 'choice-list grid grid-cols-1'
-  const columns: CSSProperties & { '--cols': number } = { '--cols': Math.min(options.length, 5) }
+  const gridStyle = illustratedScale ? 'choice-grid scale reactions' : kind === 'cards' ? 'choice-grid visual illustrated grid grid-cols-2' : kind === 'comparison' ? 'choice-grid scale compare-scale grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))]' : kind === 'compact' ? 'choice-grid compact' : scale ? 'choice-grid scale grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))]' : 'choice-list grid grid-cols-1'
+  const columns: CSSProperties & { '--cols': number } = { '--cols': options.length }
   return <div className="answer-area" aria-busy={saving || busy}>
     {group?.prompt && !preceding.some((item) => same(group.prompt, item)) && <p className="instructions mb-3 whitespace-pre-wrap break-words">{group.prompt}</p>}
     <div className="answer-instruction">Choose one answer</div>
